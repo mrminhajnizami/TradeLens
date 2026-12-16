@@ -1,0 +1,122 @@
+{
+  "configVersion": 1,
+  "timestamp": 1797411069883,
+  "index": "/TradeLens/index.html",
+  "assetGroups": [
+    {
+      "name": "application",
+      "installMode": "prefetch",
+      "updateMode": "prefetch",
+      "cacheQueryOptions": {
+        "ignoreVary": true
+      },
+      "urls": [
+        "/TradeLens/brand.svg",
+        "/TradeLens/chunk-2JU3QBQO.js",
+        "/TradeLens/chunk-AQUTF35L.js",
+        "/TradeLens/chunk-BS2GVQQP.js",
+        "/TradeLens/chunk-D5BWNLES.js",
+        "/TradeLens/chunk-FK6H3RFT.js",
+        "/TradeLens/chunk-FVF2ZJ4X.js",
+        "/TradeLens/chunk-G2UMEIRH.js",
+        "/TradeLens/chunk-HGAE7LIH.js",
+        "/TradeLens/chunk-HT6OEKWH.js",
+        "/TradeLens/chunk-IFGU66OU.js",
+        "/TradeLens/chunk-JTKMSWAP.js",
+        "/TradeLens/chunk-KM3EHMQN.js",
+        "/TradeLens/chunk-KPNPMDS4.js",
+        "/TradeLens/chunk-NYSFFUDU.js",
+        "/TradeLens/chunk-QGCKVB74.js",
+        "/TradeLens/chunk-QSGSQ6NZ.js",
+        "/TradeLens/chunk-SURVLYS6.js",
+        "/TradeLens/chunk-U4O5726B.js",
+        "/TradeLens/chunk-UZMISYUF.js",
+        "/TradeLens/chunk-VIFUL77N.js",
+        "/TradeLens/chunk-VKPJK3JO.js",
+        "/TradeLens/chunk-W5A2XHCY.js",
+        "/TradeLens/chunk-ZNGLP54M.js",
+        "/TradeLens/chunk-ZRNLZDTF.js",
+        "/TradeLens/demo/bands.webp",
+        "/TradeLens/demo/bottle.webp",
+        "/TradeLens/demo/headphones.webp",
+        "/TradeLens/demo/organizer.webp",
+        "/TradeLens/demo/stand.webp",
+        "/TradeLens/index.html",
+        "/TradeLens/main-2BISHTYI.js",
+        "/TradeLens/media/inter-cyrillic-ext-wght-normal-KYIFHQ2G.woff2",
+        "/TradeLens/media/inter-cyrillic-wght-normal-22S7TSLS.woff2",
+        "/TradeLens/media/inter-greek-ext-wght-normal-Q4WYHGL6.woff2",
+        "/TradeLens/media/inter-greek-wght-normal-7XRPW5LN.woff2",
+        "/TradeLens/media/inter-latin-ext-wght-normal-V74QC5SE.woff2",
+        "/TradeLens/media/inter-latin-wght-normal-6JQDYOT4.woff2",
+        "/TradeLens/media/inter-vietnamese-wght-normal-XGHTK6VE.woff2",
+        "/TradeLens/styles-EHMKCNSV.css",
+        "/TradeLens/theme.js"
+      ],
+      "patterns": []
+    }
+  ],
+  "dataGroups": [],
+  "hashTable": {
+    "/TradeLens/brand.svg": "6566d2864d2e25439d1d8403ee4d7cfd763409dc",
+    "/TradeLens/chunk-2JU3QBQO.js": "acb1015b27c4d1ad5117bddc8d9c7b80cbfbb7f1",
+    "/TradeLens/chunk-AQUTF35L.js": "45445144391feb72af83e4705d16634625f82960",
+    "/TradeLens/chunk-BS2GVQQP.js": "24d2ed6ac5e0cb98a8763a1f619a56e4294590f8",
+    "/TradeLens/chunk-D5BWNLES.js": "31d34fd91f081d050646c38bacd6ecb13c7fd4a0",
+    "/TradeLens/chunk-FK6H3RFT.js": "3c538698719f1cf34410542b8c702bc484e025ee",
+    "/TradeLens/chunk-FVF2ZJ4X.js": "203ea13b5b91b80811307e1c26a023df136d821b",
+    "/TradeLens/chunk-G2UMEIRH.js": "19ad142e6b99b1837061f8ab3ec8a55d79f5fd5e",
+    "/TradeLens/chunk-HGAE7LIH.js": "85bdea7e630ed64d304dc5ebd5dc3a59adac5d3f",
+    "/TradeLens/chunk-HT6OEKWH.js": "6367c01c6ab7ac3a854434e10082a0b4ab97fd92",
+    "/TradeLens/chunk-IFGU66OU.js": "99b79b2d59bdef9eaf68be6e1bfbce786994fc54",
+    "/TradeLens/chunk-JTKMSWAP.js": "49bfb2a73ac290578e420b3573a55aa1b898e04b",
+    "/TradeLens/chunk-KM3EHMQN.js": "a7b048d381e6810e87e2d8677cb6005e6ab43764",
+    "/TradeLens/chunk-KPNPMDS4.js": "dc5adf5ad8b104af18376ad4f83e7dcc4f9832f4",
+    "/TradeLens/chunk-NYSFFUDU.js": "c6713ec710b90b23fe5c1f3b56f91e45075f1672",
+    "/TradeLens/chunk-QGCKVB74.js": "ec06d16aa7a3dd7802f003b6b01eabdb167ec0d6",
+    "/TradeLens/chunk-QSGSQ6NZ.js": "583ecd6158d8cadabf9e69b89557105b85af58b6",
+    "/TradeLens/chunk-SURVLYS6.js": "6c986fbe9002067cf6765873b92fe0926a87cbaf",
+    "/TradeLens/chunk-U4O5726B.js": "5c4d76dc43ddcae33d9fa711a0b5e1db146235a2",
+    "/TradeLens/chunk-UZMISYUF.js": "7ecc6cd2fcbedabbfda092ae5afe8b8eb655a843",
+    "/TradeLens/chunk-VIFUL77N.js": "d4ab9154094f6cd929caf41072d95b209daf71d4",
+    "/TradeLens/chunk-VKPJK3JO.js": "0ffa3733055cfb1a125103ac0a591b7dfcfb1286",
+    "/TradeLens/chunk-W5A2XHCY.js": "6a651d863246cacf6b00142ef78ceb17dc856429",
+    "/TradeLens/chunk-ZNGLP54M.js": "fecee47b943bab363ef6f596c64e5c3c85b85cad",
+    "/TradeLens/chunk-ZRNLZDTF.js": "a85a71cb1e7ceec258868f0939dbec77b2edbc90",
+    "/TradeLens/demo/bands.webp": "05533b5f76bf0f52b69a9cbd2dd3b718140a10d1",
+    "/TradeLens/demo/bottle.webp": "38f505f564856743aa08462a1ddab97d717f819a",
+    "/TradeLens/demo/headphones.webp": "8d8070d3e5177edc072c6abdcc10cf89e28b650c",
+    "/TradeLens/demo/organizer.webp": "8b60424ae4f460808838a4c8c00544c6341de6dd",
+    "/TradeLens/demo/stand.webp": "a313baf9a47ee23ad92b4319e24e57811a7996d0",
+    "/TradeLens/index.html": "aba28ae9fe5904228d43d808974f9e1ed65cc2aa",
+    "/TradeLens/main-2BISHTYI.js": "f968ced805d172134955ccf480f2b9ba71efc0d0",
+    "/TradeLens/media/inter-cyrillic-ext-wght-normal-KYIFHQ2G.woff2": "5f10ce6582a10554c2ec8ed5d8eb79ffa31393a3",
+    "/TradeLens/media/inter-cyrillic-wght-normal-22S7TSLS.woff2": "63f5aa76a1ad908f5b54638ef0d47b7d3dbef776",
+    "/TradeLens/media/inter-greek-ext-wght-normal-Q4WYHGL6.woff2": "192e5221f544ef041049c0e690bf9173bdceb679",
+    "/TradeLens/media/inter-greek-wght-normal-7XRPW5LN.woff2": "ae4ce9d28c71f1f4630eaa65d65e59fcb4a10f0f",
+    "/TradeLens/media/inter-latin-ext-wght-normal-V74QC5SE.woff2": "cd91c1251563d3009bf4f89e16aa872510698b77",
+    "/TradeLens/media/inter-latin-wght-normal-6JQDYOT4.woff2": "1795f65060f886de5a884f0d22f47fa81733ccb7",
+    "/TradeLens/media/inter-vietnamese-wght-normal-XGHTK6VE.woff2": "b6ce694de7761ae7b6d8d75ee708312c116f8709",
+    "/TradeLens/styles-EHMKCNSV.css": "528ebee35b10cfed8181db6eed13a4cc5fb354d1",
+    "/TradeLens/theme.js": "7267341343151912d68c5d29825bbc58ef08947e"
+  },
+  "navigationUrls": [
+    {
+      "positive": true,
+      "regex": "^\\/.*$"
+    },
+    {
+      "positive": false,
+      "regex": "^\\/(?:.+\\/)?[^/]*\\.[^/]*$"
+    },
+    {
+      "positive": false,
+      "regex": "^\\/(?:.+\\/)?[^/]*__[^/]*$"
+    },
+    {
+      "positive": false,
+      "regex": "^\\/(?:.+\\/)?[^/]*__[^/]*\\/.*$"
+    }
+  ],
+  "navigationRequestStrategy": "performance"
+}

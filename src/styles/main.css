@@ -1,0 +1,12 @@
+@layer reset, tokens, theme, base, typography, layout, components, pages, responsive, utilities;
+@import '@fontsource-variable/inter';
+@import './reset.css' layer(reset);
+@import './tokens.css' layer(tokens);
+@import './themes.css' layer(theme);
+@import './base.css' layer(base);
+@import './typography.css' layer(typography);
+@import './layout.css' layer(layout);
+@import './components.css' layer(components);
+@import './pages.css' layer(pages);
+@import './responsive.css' layer(responsive);
+@import './utilities.css' layer(utilities);

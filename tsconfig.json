@@ -1,0 +1,1 @@
+{"compilerOptions":{"target":"ES2022","module":"ESNext","moduleResolution":"bundler","strict":true,"experimentalDecorators":true,"skipLibCheck":true,"isolatedModules":true,"allowImportingTsExtensions":true,"noEmit":true,"esModuleInterop":true,"lib":["ES2022","DOM"],"outDir":"./out-tsc"},"angularCompilerOptions":{"strictTemplates":true},"include":["src/**/*.ts"]}

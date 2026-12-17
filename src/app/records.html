@@ -1,0 +1,121 @@
+<div class="page-heading">
+  <div><h1>{{schema().title}}</h1><p>{{schema().description}}</p></div>
+  <a class="button primary" [routerLink]="['/',collection(),'new']"><lucide-icon name="plus" size="19"></lucide-icon>Add {{schema().singular}}</a>
+</div>
+@if (['inventory','suppliers','products','business-models'].includes(collection())) {
+  <div class="link-strip">
+    @if(collection()==='inventory'){<a class="button" routerLink="/movements">Stock movement history</a>}
+    @if(collection()==='suppliers'){<a class="button" routerLink="/quotes">Supplier quotations</a><a class="button" routerLink="/supplier-comparison">Compare suppliers</a>}
+    @if(collection()==='business-models'){<a class="button" routerLink="/business-model-comparison">Compare business models</a>}
+    @if(collection()==='products'){<a class="button" routerLink="/research">Market research</a><a class="button" routerLink="/product-comparison">Compare products</a>}
+  </div>
+}
+@if(collection()==='price-history'){
+  <section class="surface subpanel">
+    <h2>Price comparison scope</h2>
+    <div class="form-grid filter-grid">
+      <label class="field"><span>Product</span><select class="control" aria-label="Price history product" [ngModel]="filterValues()['product']||''" (ngModelChange)="update('product',$event)"><option value="">All products</option>
+        @for(row of store.entries('products');track row.id){<option [value]="row.id">{{text(row.values['name'])}}</option>}
+      </select></label>
+      <label class="field"><span>Supplier</span><select class="control" aria-label="Price history supplier" [ngModel]="filterValues()['supplier']||''" (ngModelChange)="update('supplier',$event)"><option value="">All suppliers</option>
+        @for(row of store.entries('suppliers');track row.id){<option [value]="row.id">{{text(row.values['name'])}}</option>}
+      </select></label>
+    </div>
+    <p class="muted">For a trend, select observations for the same product, supplier, market and currency.</p>
+  </section>
+}
+@if(summary().length){
+  <div class="summary-grid">@for(item of summary();track item[0]) {<div class="surface subpanel"><h2>{{item[0]}}</h2><strong>{{item[1]}}</strong></div>}</div>
+}
+@if(chart();as graph){
+  <section class="surface subpanel records-chart"><h2>{{graph.title}}</h2><tl-chart [kind]="graph.kind" [labels]="graph.labels" [series]="graph.series" [summary]="graph.summary"></tl-chart>
+    <div class="legend chart-legend">@for(item of graph.series;track item.label){<span><i class="legend-dot" [style.background]="item.color"></i>{{item.label}}</span>}</div></section>
+}
+<section class="surface record-card">
+  <header class="card-heading record-toolbar">
+    <label class="search-control"><lucide-icon name="search" size="17"></lucide-icon><input type="search" class="control" placeholder="Search records…" aria-label="Search records" [ngModel]="query()" (ngModelChange)="query.set($event);page.set(0)"></label>
+    @if(availableFilters().length) {<button class="button" (click)="advanced.set(!advanced())" [attr.aria-expanded]="advanced()"><lucide-icon name="sliders-horizontal" size="17"></lucide-icon> Filters</button>}
+    <details class="menu-anchor"><summary class="button">Columns</summary><div class="popover column-menu">
+      @for(field of fields();track field.key){@if(field.key!=='name'){<label><input type="checkbox" [checked]="columns().includes(field.key)" (change)="toggleColumn(field.key)"> {{field.label}}</label>}}
+    </div></details>
+    <details class="menu-anchor"><summary class="button"><lucide-icon name="arrow-down-to-line" size="16"></lucide-icon>Export</summary><div class="popover">
+      <button class="menu-item" (click)="export('csv')">CSV</button><button class="menu-item" (click)="export('excel')">Excel</button><button class="menu-item" (click)="export('pdf')">PDF</button>
+    </div></details>
+    <label class="button attach-button"><lucide-icon name="upload" size="16"></lucide-icon> Import<input class="sr-only" type="file" accept=".csv,.xlsx" (change)="loadFile($event)"></label>
+    <button class="text-button" (click)="template()">CSV template</button>
+    @if(sample();as example){<a class="text-button" [href]="'samples/'+example.file" download>Demo Excel</a>}
+  </header>
+  @if(advanced()){
+    <div class="filter-panel">
+      <div class="form-grid filter-grid">
+        @for (item of availableFilters();track item[0]) {
+          <label class="field"><span>{{item[1]}}</span>
+            @if(item[0]==='missing'){<select class="control" [ngModel]="filterValues()[item[0]]||''" (ngModelChange)="update(item[0],$event)"><option value="">No restriction</option>@for(field of fields();track field.key){<option [value]="field.key">{{field.label}}</option>}</select>}
+            @else if(item[0]==='status' && ['products','research'].includes(collection())){<select class="control" [ngModel]="filterValues()[item[0]]||''" (ngModelChange)="update(item[0],$event)"><option value="">All statuses</option>@for(status of statuses;track status){<option>{{status}}</option>}</select>}
+            @else {<input class="control" [type]="item[0]==='dateFrom'?'date':isNumeric(item[0])?'number':'text'" [ngModel]="filterValues()[item[0]]||''" (ngModelChange)="update(item[0],$event == null ? '' : $event.toString())">}
+          </label>
+        }
+      </div>
+      <div class="inline-actions filter-footer">
+        <button class="button" (click)="reset()">Reset filters</button>
+        <select class="control" aria-label="Load filter preset" (change)="usePreset($any($event.target).value)"><option value="">Load preset</option>@for(preset of presets();track preset){<option [value]="preset">{{preset.split(':').slice(1).join(':')}}</option>}</select>
+        <input class="control" placeholder="Preset name" aria-label="Preset name" [ngModel]="presetName()" (ngModelChange)="presetName.set($event)">
+        <button class="button" (click)="savePreset()">Save preset</button>
+      </div>
+    </div>
+  }
+  <div class="filter-chips">
+    @for(item of availableFilters();track item[0]){@if(filterValues()[item[0]]){<button class="pill" (click)="update(item[0],'')">{{item[1]}}: {{filterValues()[item[0]]}} <lucide-icon name="x" size="13"></lucide-icon></button>}}
+  </div>
+  @if(table();as file){
+    <section class="import-panel">
+      <h2>Import preview</h2>
+      <p class="muted">{{fileName()}} · {{file.rows.length}} rows · {{store.demo() ? 'Demo workspace' : 'Current workspace'}}</p>
+      <p>Match the spreadsheet columns to the fields below. Leave unused fields on Skip.</p>
+      <details class="import-sample-preview"><summary>Preview first rows</summary>
+        <div class="table-scroll"><table class="data-table"><thead><tr>@for(header of file.headers;track $index){<th scope="col">{{header}}</th>}</tr></thead>
+          <tbody>@for(row of file.rows.slice(0,3);track $index){<tr>@for(header of file.headers;track $index){<td>{{row[$index]}}</td>}</tr>}</tbody>
+        </table></div>
+      </details>
+      <div class="form-grid filter-grid">@for(field of fields();track field.key){<label class="field"><span>{{field.label}}</span><select class="control" [ngModel]="mapping()[field.key]" (ngModelChange)="map(field.key,$event)"><option value="-1">Skip</option>@for(source of file.headers;track $index){<option [value]="$index">{{source}}</option>}</select></label>}</div>
+      @if(importErrors().length){<ul class="form-error">@for(error of importErrors().slice(0,10);track error){<li>{{error}}</li>}</ul>}
+      <div class="inline-actions"><button class="button" [disabled]="importing()" (click)="table.set(null)">Cancel import</button><button class="button primary" [disabled]="importing()" (click)="importData()">{{importing() ? 'Importing…' : 'Validate and import'}}</button></div>
+    </section>
+  }
+  @if(selection().length){
+    <div class="selection-bar"><strong>{{selection().length}} selected</strong>
+      @if(collection()==='products'||collection()==='research'){<select class="control compact" aria-label="Bulk update status" (change)="bulk($any($event.target).value)"><option value="">Update status…</option>@for(status of statuses;track status){<option>{{status}}</option>}</select>}
+      <button class="button compact" (click)="export('csv')">Export selection</button>
+      @if(['products','suppliers','business-models'].includes(collection())){<a class="button compact" [routerLink]="collection()==='products'?'/product-comparison':collection()==='suppliers'?'/supplier-comparison':'/business-model-comparison'" [queryParams]="{ids:selection().join(',')}">Compare selection</a>}
+      <button class="text-button" (click)="selection.set([])">Clear selection</button>
+    </div>
+  }
+  <div class="table-scroll" tabindex="0" [attr.aria-label]="schema().title+' records'">
+    <table class="data-table records-table">
+      <thead><tr><th scope="col"><input type="checkbox" aria-label="Select this page" [checked]="allSelected()" (change)="togglePage()"></th>
+        @for(col of columns();track col){<th scope="col" [attr.aria-sort]="sort().key===col?sort().asc?'ascending':'descending':null"><button class="column-sort" (click)="setSort(col)">{{label(col)}} @if(sort().key===col){<lucide-icon [name]="sort().asc?'arrow-up':'arrow-down'" size="13"></lucide-icon>}</button></th>}
+        <th scope="col">Actions</th>
+      </tr></thead>
+      <tbody>
+        @for(row of paged();track row.id){
+          <tr><td><input type="checkbox" [attr.aria-label]="'Select '+text(row.values['name'])" [checked]="selection().includes(row.id)" (change)="toggle(row.id)"></td>
+            @for(col of columns();track col){
+              @if(col==='name'){<th scope="row"><a class="product-link" [routerLink]="['/',collection(),row.id]">{{display(row,col)}}</a></th>}
+              @else{<td>@if(col==='status'){<span class="pill" [class.positive]="row.values[col]==='Approved'||row.values[col]==='Completed'" [class.info]="row.values[col]==='Researching'">{{display(row,col)}}</span>}@else {<span>{{display(row,col)}}</span>}</td>}
+            }
+            <td><div class="inline-actions tight"><a class="icon-button" [attr.aria-label]="'Edit '+text(row.values['name'])" [routerLink]="['/',collection(),row.id]"><lucide-icon name="pencil" size="16"></lucide-icon></a>
+              @if(['products','suppliers','notes'].includes(collection())){<button class="icon-button" [attr.aria-pressed]="!!row.values['favorite']" [attr.aria-label]="'Favorite '+text(row.values['name'])" (click)="favorite(row)"><lucide-icon name="star" size="17"></lucide-icon></button>}
+            </div></td>
+          </tr>
+        }
+      </tbody>
+    </table>
+  </div>
+  @if(!filtered().length){
+    <div class="empty-state"><span class="empty-icon"><lucide-icon name="database" size="23"></lucide-icon></span><h3>{{store.ready()?(source().length?'No matching records':'No records yet'):'Loading workspace…'}}</h3>
+    @if(source().length){<button class="button" (click)="reset()">Clear filters</button>}
+    @else if(store.ready()){<a class="button primary" [routerLink]="['/',collection(),'new']">Add {{schema().singular}}</a>}</div>
+  }
+  <footer class="pagination"><span>{{filtered().length}} results @if(pages()>1){ · Page {{page()+1}} of {{pages()}}}</span>
+    <div><button class="icon-button" aria-label="Previous page" [disabled]="page()===0" (click)="step(-1)"><lucide-icon name="chevron-left" size="17"></lucide-icon></button><button class="icon-button" aria-label="Next page" [disabled]="page()+1>=pages()" (click)="step(1)"><lucide-icon name="chevron-right" size="17"></lucide-icon></button></div></footer>
+</section>

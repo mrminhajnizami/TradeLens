@@ -1,0 +1,111 @@
+<section class="dashboard">
+  <div class="page-heading">
+    <div><div class="dashboard-title"><h1>Dashboard</h1>
+      @if(store.demo()) {<button class="pill info demo-label" aria-label="Exit demo data" title="Exit demo and return to your local workspace" (click)="exitDemo()">Demo data <lucide-icon name="x" size="12"></lucide-icon></button>}
+    </div><p>Your e-commerce research, sourcing and performance at a glance.</p></div>
+    <a class="button primary" routerLink="/products/new"><lucide-icon name="plus" size="20"></lucide-icon> Add Product</a>
+  </div>
+  <div class="kpi-grid">
+    @for (item of kpis(); track item.label) {
+      <article class="surface kpi-card">
+        <span class="kpi-icon" [class.green]="item.style==='green'"><lucide-icon [name]="item.icon" size="24"></lucide-icon></span>
+        <div class="kpi-main"><h2>{{item.label}}</h2><strong>{{store.ready()?item.value:'—'}}</strong></div>
+        @if (item.delta !== null) {<div class="kpi-delta"><span class="pill" [class.positive]="item.delta>=0" [class.negative]="item.delta<0">{{item.delta>=0?'↑ +':'↓ '}}{{item.delta.toFixed(item.unit === '%' ? 0 : 1)}}{{item.unit}}</span><small>vs. previous period</small></div>}
+      </article>
+    }
+  </div>
+  <div class="dashboard-charts">
+    <section class="surface chart-card activity-card">
+      <header class="card-heading"><h2><lucide-icon name="chart-line" size="21"></lucide-icon> Product Research Activity</h2>
+        <select class="control compact" aria-label="Research activity period" [ngModel]="chartSelection()" (ngModelChange)="chartSelection.set($event)">
+          @for (period of periodOptions;track period) {<option>{{period}}</option>}
+        </select>
+      </header>
+      <tl-chart [labels]="activity().labels" [series]="activity().series" [summary]="activity().summary" />
+      <div class="legend chart-legend"><span><i class="legend-dot researched"></i>Products Researched</span><span><i class="legend-dot approved"></i>Approved Products</span></div>
+    </section>
+    <section class="surface chart-card status-card">
+      <header class="card-heading"><h2><lucide-icon name="arrow-up-right" size="21"></lucide-icon> Product Status</h2></header>
+      <div class="status-chart">
+        <div class="donut">
+          <tl-chart kind="doughnut" [labels]="statusLabels()" [series]="statusSeries()" [colors]="statusPalette()" [summary]="statusSummary()" />
+          <div class="donut-label" aria-hidden="true"><strong>{{recent().length}}</strong><span>Products</span></div>
+        </div>
+        <div class="status-legend legend">
+          @for (item of statusRows();track item.status) {
+            <div><i class="legend-dot" [style.background]="item.color"></i><span>{{item.status}}</span><span class="legend-number">{{item.count}} ({{item.percent}}%)</span></div>
+          } @empty {<span class="muted">No product statuses yet</span>}
+        </div>
+      </div>
+    </section>
+    <section class="surface chart-card market-card">
+      <header class="card-heading"><h2><lucide-icon name="chart-no-axes-column-increasing" size="21"></lucide-icon> Target Markets</h2></header>
+      <tl-chart kind="bar" [labels]="marketLabels()" [series]="marketSeries()" [colors]="marketPalette()" [summary]="marketSummary()" />
+      @if (!marketRows().length) {<span class="chart-empty">No market records yet</span>}
+    </section>
+  </div>
+  <section class="surface recent-card">
+    <div class="card-heading table-heading">
+      <h2><lucide-icon name="layers" size="22"></lucide-icon> Recent Products</h2>
+      <div class="table-controls">
+        <select class="control compact" aria-label="Filter by market" [ngModel]="market()" (ngModelChange)="market.set($event);page.set(0)"><option value="">All Markets</option>@for (item of markets;track item) {<option>{{item}}</option>}</select>
+        <select class="control compact" aria-label="Filter by status" [ngModel]="status()" (ngModelChange)="status.set($event);page.set(0)"><option value="">All Statuses</option>@for (item of statuses;track item) {<option>{{item}}</option>}</select>
+        <label class="search-control"><lucide-icon name="search" size="17"></lucide-icon><input class="control compact" type="search" aria-label="Search recent products" placeholder="Search products..." [ngModel]="search()" (ngModelChange)="search.set($event);page.set(0)"></label>
+      </div>
+    </div>
+    <div class="table-scroll" tabindex="0" aria-label="Recent products table">
+      <table class="data-table dashboard-table">
+        <thead><tr>
+          @for (col of [['name','Product'],['market','Market'],['price','Selling Price'],['cost','Cost (Supplier)'],['unit','Profit / Unit'],['margin','Margin'],['sales','Monthly Sales'],['score','Score'],['status','Status']];track col[0]) {
+            <th scope="col" [attr.aria-sort]="sort().key===col[0] ? sort().asc ? 'ascending':'descending' : null">
+            <button class="column-sort" (click)="setSort(col[0])">{{col[1]}} @if (sort().key===col[0] || col[0]==='name') {<lucide-icon [name]="sort().key===col[0]&&sort().asc?'arrow-up':'arrow-down'" size="12"></lucide-icon>}</button>
+            </th>
+          }
+          <th scope="col">Actions</th>
+        </tr></thead>
+        <tbody>
+          @for (row of visible();track row.id) {
+            @let values = row.values; @let quote = net(row); @let current = display(values['status'],'Draft'); @let rating = points(row);
+            <tr>
+              <th scope="row"><a class="product-link" [routerLink]="['/products',row.id]">
+                @if (values['image']) {<img class="thumbnail" [src]="productImage(values['image'])" alt="" width="42" height="34" loading="lazy">}
+                @else {<span class="thumbnail thumbnail-fallback"><lucide-icon name="box" size="19"></lucide-icon></span>}
+                <span>{{label(row)}}</span></a>
+              </th>
+              <td><span class="market-cell"><span class="flag" aria-hidden="true">{{flag[display(values['market'])]}}</span>{{display(values['market'],'Not provided')}}</span></td>
+              <td>{{amount(numeric(values['price']),values['currency'])}}</td><td>{{amount(numeric(values['cost']),values['currency'])}}</td>
+              <td>@if (quote) {<span class="pill" [class.positive]="quote.unit>=0" [class.negative]="quote.unit<0">{{amount(quote.unit,values['currency'])}}</span>} @else {—}</td>
+              <td>@if (quote?.margin != null) {<span class="pill" [class.positive]="quote!.margin!>=0" [class.negative]="quote!.margin!<0">{{quote!.margin!.toFixed(1)}}%</span>} @else {—}</td>
+              <td>{{values['sales'] ?? '—'}}</td><td>@if (rating !== null) {<span class="pill" [class.positive]="rating>=80" [class.warning]="rating<80">{{rating}}</span>} @else {—}</td>
+              <td><span class="pill" [class.positive]="current==='Approved'" [class.info]="current==='Researching'" [class.negative]="current==='Rejected'">
+                @if (current==='Approved') {<lucide-icon name="check" size="13"></lucide-icon>} @else if (current==='Researching') {<lucide-icon name="circle-help" size="13"></lucide-icon>}{{current}}
+              </span></td>
+              <td><button type="button" class="icon-button row-actions-button" [attr.aria-label]="'Actions for '+label(row)" (click)="menu.set(menu()===row.id?'':row.id)"><lucide-icon name="more-horizontal" size="20"></lucide-icon></button></td>
+            </tr>
+            @if (menu()===row.id) {<tr><td colspan="10"><div class="inline-actions"><a class="button compact" [routerLink]="['/products',row.id]">Edit</a><button class="button compact" (click)="action(row,'duplicate')">Duplicate</button>
+              <label>Update status <select class="control compact" [ngModel]="current" (ngModelChange)="action(row,$event)">@for (status of statuses;track status) {<option>{{status}}</option>}</select></label></div></td></tr>}
+          }
+        </tbody>
+      </table>
+    </div>
+    @if (!visible().length) {
+      <div class="empty-state">
+        <span class="empty-icon"><lucide-icon name="package" size="24"></lucide-icon></span>
+        <h3>{{!store.ready()?'Loading workspace…':products().length?'No matching products':'No products researched yet'}}</h3>
+        @if (store.ready()) {
+          <p>{{products().length?'Change the date range or reset your table filters.':'Add a product to start tracking research, margins, and target markets.'}}</p>
+          @if (!products().length) {<div class="inline-actions"><a class="button primary" routerLink="/products/new">Add your first product</a>@if(store.mode()==='local' && !store.demo()) {<button class="button" (click)="demo()">Explore demo data</button>}</div>}
+          @else {<button class="button" (click)="search.set('');market.set('');status.set('');page.set(0)">Clear table filters</button>}
+        }
+      </div>
+    }
+    @if (filtered().length) {
+      <footer class="pagination"><span>{{page()*pageSize+1}}–{{(page()+1)*pageSize>filtered().length?filtered().length:(page()+1)*pageSize}} of {{filtered().length}} products</span>
+        <div>
+          <button class="icon-button" aria-label="Previous page" [disabled]="page()===0" (click)="step(-1)"><lucide-icon name="chevron-left" size="17"></lucide-icon></button>
+          <button class="icon-button" aria-label="Next page" [disabled]="page()+1>=pages()" (click)="step(1)"><lucide-icon name="chevron-right" size="17"></lucide-icon></button>
+        </div>
+      </footer>
+    }
+  </section>
+</section>

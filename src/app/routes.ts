@@ -1,0 +1,17 @@
+import { Routes } from '@angular/router';
+import type { Editor } from './editor';
+import { schemas } from './schema';
+export const routes:Routes = [
+  {path:'',pathMatch:'full',redirectTo:'dashboard'},
+  {path:'dashboard',title:'Dashboard | TradeLens',loadComponent:()=>import('./dashboard').then(m=>m.Dashboard)},
+  {path:'settings',title:'Settings | TradeLens',loadComponent:()=>import('./settings').then(m=>m.Settings)},
+  ...Object.keys(schemas).flatMap(collection => [
+    {path:collection,data:{collection},title:schemas[collection].title+' | TradeLens',loadComponent:()=>import('./records').then(m=>m.Records)},
+    {path:collection+'/new',data:{collection,id:'new'},canDeactivate:[(editor:Editor)=>editor.canLeave()],title:'New '+schemas[collection].singular+' | TradeLens',loadComponent:()=>import('./editor').then(m=>m.Editor)},
+    {path:collection+'/:id',data:{collection},canDeactivate:[(editor:Editor)=>editor.canLeave()],title:schemas[collection].title+' | TradeLens',loadComponent:()=>import('./editor').then(m=>m.Editor)},
+  ]),
+  ...['calculator','product-comparison','supplier-comparison','market-comparison','business-model-comparison','sales','reports'].map(view => (
+    {path:view,data:{view},loadComponent:()=>import('./analysis').then(m=>m.Analysis)}
+  )),
+  {path:'**',redirectTo:'dashboard'},
+];

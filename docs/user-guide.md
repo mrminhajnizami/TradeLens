@@ -1,0 +1,17 @@
+# TradeLens user guide
+
+The dashboard shows saved products and suppliers for the selected period. Compare the previous equal-length period where a comparable baseline exists. Use the recent products table to search, sort, page, and filter by market or status. Click a product name to edit it.
+
+**Start research** by creating a product in Quick Entry. Save unknown fields blank, or open Advanced Research for demand, competition, supplier, financial, and compliance evidence. Add related market research from the product page to keep one catalog identity across markets. Save your own fee assumptions in Settings and apply them in the Profit Calculator or product and market research editors. Use the Product Database's filters and selection actions to compare records, export results, or update statuses.
+
+**Record sourcing and operations** using suppliers, quotations, competitors, and price observations. Add an inventory item, then add movements to build its available and reserved balances. A linked order records a stock-out when first saved in a dispatched, in-transit, delivered, or delayed state. A linked return records one return movement after dispatch. Use correcting movements for other stock adjustments. Record listing drafts and copy titles and descriptions from the editor.
+
+**Search and reminders** are available in the header. Use Ctrl+K or Cmd+K for workspace search. Notifications are computed from saved records while the application is open. The glossary explains terms and denominators. Theme settings persist on the same browser profile and site origin.
+
+**Import** via a record table. Download the CSV template, upload CSV or XLSX, map columns, and validate before committing. Related records must resolve to one existing match by UUID or name. Identical mapped spreadsheet rows are skipped. Imported orders are historical records and do not generate stock movements.
+
+**Backup** from **Settings → Data management → Download JSON backup**. Keep the file on a separate device or in storage you control. Version 2 backups contain saved business records, IDs, links, preferences, the theme and supported local attachment bytes. Demo records and unfinished form drafts stay out of the backup. Structural metadata and record relationships are checked before import. The JSON limit is 30 MB and individual attachment uploads are limited to 5 MB. Cloud record exports omit attachment bytes, so download private attachments separately. CSV and Excel exports help with individual tables. Use JSON when you need to preserve IDs and relationships.
+
+**Restore** by choosing a backup file in **Data management**. Review the record and attachment counts, and choose **Restore saved preferences and theme** if needed. **Merge records** keeps existing IDs. **Replace local records** replaces the current business records and attachments after confirmation. Export the destination workspace before choosing replacement. Open linked records and download a restored attachment to verify recovery.
+
+**Save feedback** distinguishes the saved record from a local form draft. Wait for **Record saved** after committing a record, or **Analysis saved on this browser** after changing calculator inputs and comparison selections. Use **Discard form draft** to reload the latest saved record. A stale edit from another tab is rejected in browsers with Web Locks support. Local saves work offline after the production app has cached its files. Cloud writes require an active connection.

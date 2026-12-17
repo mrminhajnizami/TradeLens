@@ -1,0 +1,107 @@
+<div class="page-heading"><div><h1>Settings</h1><p>Manage appearance, research defaults, and your workspace data.</p></div></div>
+<div class="settings-grid">
+  <section class="surface subpanel">
+    <h2><lucide-icon name="sun" size="20"></lucide-icon> Appearance</h2>
+    <div class="tabs">@for(theme of themes;track theme){<button [class.selected]="store.theme()===theme" (click)="store.setTheme(theme)">{{theme==='light'?'Light':theme==='dark'?'Dark':'System'}}</button>}</div>
+  </section>
+  <section class="surface subpanel">
+    <h2><lucide-icon name="settings" size="20"></lucide-icon> Workspace defaults</h2>
+    <div class="form-grid">
+      <label class="field"><span>Currency</span><select class="control" [ngModel]="store.prefs().currency" (ngModelChange)="setPreference('currency',$event)">@for(item of currencies;track item){<option>{{item}}</option>}</select></label>
+      <label class="field"><span>Market</span><select class="control" [ngModel]="store.prefs().market" (ngModelChange)="setPreference('market',$event)">@for(item of markets;track item){<option>{{item}}</option>}</select></label>
+      <label class="field"><span>Marketplace</span><select class="control" [ngModel]="store.prefs().platform" (ngModelChange)="setPreference('platform',$event)">@for(item of platforms;track item){<option>{{item}}</option>}</select></label>
+      <label class="field"><span>Target margin (%)</span><input class="control" type="number" min="0" max="100" [value]="store.prefs().targetMargin" (change)="setPreference('targetMargin',+$any($event.target).value)"></label>
+      <label class="field"><span>Notify on supplier price rise (%)</span><input class="control" type="number" min="0" max="100" [value]="store.prefs().priceAlert" (change)="setPreference('priceAlert',+$any($event.target).value)"></label>
+      <label class="field"><span>eBay title limit</span><input class="control" type="number" min="1" [value]="store.prefs().titleLimit" (change)="setPreference('titleLimit',+$any($event.target).value)"></label>
+    </div>
+    <a routerLink="/exchange-rates" class="button">Manage manual exchange rates</a>
+  </section>
+  <section class="surface subpanel">
+    <h2><lucide-icon name="calculator" size="20"></lucide-icon> Marketplace fee presets</h2>
+    <p class="muted">Save your own fee assumptions. Fixed fees are per unit in the record’s selected currency.</p>
+    <label class="field"><span>Edit a preset</span><select class="control" aria-label="Edit a fee preset" [ngModel]="fee().id" (ngModelChange)="editFee($event)">
+      <option value="">Create a preset</option>@for(preset of store.prefs().feePresets;track preset.id){<option [value]="preset.id">{{preset.name}}</option>}
+    </select></label>
+    <div class="form-grid">
+      <label class="field"><span>Preset name</span><input class="control" [ngModel]="fee().name" (ngModelChange)="fee.set({...fee(),name:$event})"></label>
+      <label class="field"><span>Marketplace</span><select class="control" aria-label="Preset marketplace" [ngModel]="fee().marketplace" (ngModelChange)="fee.set({...fee(),marketplace:$event})">
+        <option value="">Any marketplace</option>@for(platform of platforms;track platform){<option>{{platform}}</option>}
+      </select></label>
+      <label class="field"><span>Marketplace fee (%)</span><input class="control" type="number" [ngModel]="fee().marketRate" (ngModelChange)="fee.set({...fee(),marketRate:$event})"></label>
+      <label class="field"><span>Marketplace fixed fee</span><input class="control" type="number" [ngModel]="fee().fixedFee" (ngModelChange)="fee.set({...fee(),fixedFee:$event})"></label>
+      <label class="field"><span>Payment fee (%)</span><input class="control" type="number" [ngModel]="fee().paymentRate" (ngModelChange)="fee.set({...fee(),paymentRate:$event})"></label>
+      <label class="field"><span>Payment fixed fee</span><input class="control" type="number" [ngModel]="fee().paymentFixed" (ngModelChange)="fee.set({...fee(),paymentFixed:$event})"></label>
+      <label class="field"><span>Percentage fee base</span><select class="control" aria-label="Preset percentage fee base" [ngModel]="fee().feeBase" (ngModelChange)="fee.set({...fee(),feeBase:$event})">
+        <option>Total revenue</option><option>Item price</option>
+      </select></label>
+    </div>
+    <div class="inline-actions"><button class="button primary" (click)="saveFee()" [disabled]="busy()">Save fee preset</button>
+      @if(fee().id){<button class="button" (click)="removeFee()" [disabled]="busy()">Remove preset</button>}
+    </div>
+  </section>
+  <section class="surface subpanel">
+    <h2><lucide-icon name="chart-no-axes-column-increasing" size="20"></lucide-icon> Scoring configuration</h2>
+    <p class="muted">Weights must total 100. Configuration changes are versioned.</p>
+    <div class="form-grid">
+      @for(item of factors;track item.key){
+        <label class="field"><span>{{item.label}} weight</span><input class="control" type="number" min="0" max="100" [ngModel]="scoreValue(item.key,item.weight)" (ngModelChange)="changeScore(item.key,$event)"></label>
+        <label class="field"><span>{{item.label}} target</span><input class="control" type="number" min="0.01" step="any" [ngModel]="scoreValue(item.key+'Target',item.target)" (ngModelChange)="changeScore(item.key+'Target',$event)"></label>
+      }
+    </div>
+    <button class="button primary" [disabled]="busy()" (click)="saveScore()">Save scoring configuration</button>
+  </section>
+  <div class="editor-aside">
+    <section class="surface subpanel">
+      <h2><lucide-icon name="database" size="20"></lucide-icon> Local workspace</h2>
+      <p class="muted">Business records in local mode are stored in this browser profile. Export backups to protect against data loss.</p>
+      <div class="inline-actions"><button class="button" (click)="demo(!store.demo())" [disabled]="busy()">{{store.demo()?'Exit demo data':'Explore demo data'}}</button>
+        @if(store.demo()){<button class="button" (click)="resetDemo()" [disabled]="busy()">Reset demo</button>}</div>
+    </section>
+    <section class="surface subpanel">
+      <h2><lucide-icon name="upload" size="20"></lucide-icon> Data management</h2>
+      @if(store.demo()){<p class="muted">Exit demo mode to back up or restore business records.</p>}
+      @else {
+        <p class="muted">{{store.mode()==='local'?'Local IndexedDB':'Supabase cloud'}} · {{store.visible().length}} records</p>
+        <p class="muted">{{store.prefs().lastBackup ? 'Last backup started: '+(store.prefs().lastBackup | date:'medium') : 'No backup recorded on this browser. Download a backup after significant changes.'}}</p>
+        @if(backupDue && store.prefs().lastBackup){<p class="muted">Your last recorded backup is at least 30 days old.</p>}
+        @if(store.mode()==='cloud'){<p class="muted">Cloud attachments must be downloaded separately.</p>}
+        <div class="inline-actions"><button class="button" (click)="export()" [disabled]="busy()">Download JSON backup</button>
+          <label class="button attach-button">Choose backup<input class="sr-only" type="file" accept=".json" (change)="read($event)"></label></div>
+        @if(backup();as archive){
+          <p>{{archive.entries.length}} valid records in backup.</p>
+          <p class="muted">{{archive.files.length}} attachments @if(archive.exportedAt){ · Created {{archive.exportedAt | date:'medium'}}}</p>
+          @if(archive.settings && store.mode()==='local'){
+            <label class="check-field"><input type="checkbox" [ngModel]="restorePreferences()" (ngModelChange)="restorePreferences.set($event)"> Restore saved preferences and theme</label>
+          }
+          <div class="inline-actions">
+          <button class="button primary" (click)="restore(false)" [disabled]="busy()">Merge records</button>
+          @if(store.mode()==='local'){<button class="button danger-button" (click)="restore(true)" [disabled]="busy()">Replace local records</button>}
+          <button class="button" (click)="backup.set(null)">Cancel</button>
+        </div>}
+      }
+    </section>
+    @if(store.cloudConfigured()){
+    <section class="surface subpanel">
+      <h2><lucide-icon name="shield-alert" size="20"></lucide-icon> Cloud workspace</h2>
+      @if(!store.identity()){
+        <form class="inline-actions" (ngSubmit)="login()"><input class="control" type="email" placeholder="Email address" aria-label="Email address" name="email" [ngModel]="email()" (ngModelChange)="email.set($event)" required><button class="button primary" [disabled]="busy()">Email me a sign-in link</button></form>
+      } @else {
+        <p>{{store.identity()}}</p><div class="inline-actions">
+          @if(store.mode()==='cloud'){<button class="button" (click)="local()">Switch to local workspace</button><button class="button" (click)="previewMigration()" [disabled]="busy()||!store.localCount()">Preview {{store.localCount()}} local records</button>}
+          @else {<button class="button" (click)="cloud()">Open cloud workspace</button>}
+          <button class="button" (click)="signout()">Sign out</button>
+        </div>
+        @if(store.mode()==='cloud' ? migration() : null;as plan){
+          <p>{{plan.total-plan.skipped.length}} new records · {{plan.skipped.length}} matches to skip · {{plan.attachments}} attachments to transfer separately</p>
+          @if(plan.skipped.length){<details><summary>Review matching names</summary><ul>@for(name of plan.skipped;track $index){<li>{{name}}</li>}</ul></details>}
+          <div class="inline-actions">
+            <button class="button primary" (click)="migrate()" [disabled]="busy()||plan.total===plan.skipped.length">{{copying()?'Copying records…':'Copy new records'}}</button>
+            <button class="button" (click)="migration.set(null)" [disabled]="busy()">Cancel</button>
+          </div>
+        }
+      }
+    </section>
+    }
+    <section class="surface subpanel"><h2>Reset preferences</h2><button class="button" (click)="reset()" [disabled]="busy()">Restore defaults</button></section>
+  </div>
+</div>

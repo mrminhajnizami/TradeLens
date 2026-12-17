@@ -1,0 +1,116 @@
+<div class="breadcrumb"><a [routerLink]="['/',collection()]"><lucide-icon name="arrow-left" size="16"></lucide-icon>{{schema().title}}</a></div>
+@if (store.ready() && id()!=='new' && !row()) {
+  <section class="surface empty-state"><h1>Record unavailable</h1><p>This record may have been removed or belongs to another workspace.</p><a class="button" [routerLink]="['/',collection()]">Back to {{schema().title}}</a></section>
+} @else if (store.ready() && !initializing()) {
+<div class="page-heading">
+  <div><h1>{{row() ? text(row()!.values['name']) : 'Add '+schema().singular}}</h1><p>{{draft()?'Form draft saved on this device.':unsaved()?'Unsaved changes.':schema().description}}</p></div>
+  @if (row()) {<div class="inline-actions">
+    @if (collection()==='products') {
+      <button class="button" (click)="action('duplicate')"><lucide-icon name="copy" size="16"></lucide-icon> Duplicate</button>
+      <button class="button" (click)="action(row()!.values['status']==='Archived'?'restore':'archive')">{{row()!.values['status']==='Archived'?'Restore':'Archive'}}</button>
+    }
+    <button class="button danger-button" (click)="action('delete')"><lucide-icon name="trash-2" size="16"></lucide-icon> Delete</button>
+  </div>}
+</div>
+@if (collection()==='products') {
+  <div class="tabs"><button [class.selected]="!advanced()" (click)="advanced.set(false)">Quick Entry</button>
+    <button [class.selected]="advanced()" (click)="advanced.set(true)">Advanced Research</button></div>
+}
+<div class="editor-layout">
+  <form [formGroup]="form" (ngSubmit)="save()" class="editor-form" novalidate>
+    @if (['products','research'].includes(collection()) && store.prefs().feePresets.length) {
+      <label class="field"><span>Fee preset</span><select class="control" aria-label="Apply fee preset" (change)="applyFee($any($event.target).value)">
+        <option value="">Choose a preset</option>@for(preset of store.prefs().feePresets;track preset.id){<option [value]="preset.id">{{preset.name}}</option>}
+      </select></label>
+    }
+    @for (group of selection();track group.title;let index=$index) {
+      <details class="surface form-card" [attr.inert]="pending()?'':null" [open]="index<2">
+        <summary>{{group.title}}<lucide-icon name="chevron-down" size="17"></lucide-icon></summary>
+        <div class="form-grid">
+          @for (field of group.fields; track field.key) {
+            @if (field.key!=='order' || collection()!=='movements') {
+            <label class="field" [class.wide]="field.kind==='long'">
+              <span>{{field.label}} @if(field.key==='name') {<small>Required</small>}</span>
+              @if (field.options) {
+                <select class="control" [formControlName]="field.key" [attr.aria-label]="field.label"><option [ngValue]="null">Not provided</option>@for (option of field.options;track option) {<option [value]="option">{{option}}</option>}</select>
+              } @else if (field.relation) {
+                <select class="control" [formControlName]="field.key" [attr.aria-label]="field.label"><option [ngValue]="null">No {{field.label.toLowerCase()}} selected</option>@for (option of options(field);track option.id) {<option [value]="option.id">{{option.name}}</option>}</select>
+              } @else if (field.kind==='long') {
+                <textarea class="control" rows="4" [formControlName]="field.key" [attr.aria-label]="field.label"></textarea>
+              } @else if (field.kind==='check') {
+                <input type="checkbox" [formControlName]="field.key" [attr.aria-label]="field.label">
+              } @else if (field.kind==='integer' || field.kind==='number') {
+                <input type="number" class="control" [attr.step]="field.kind==='integer'?'1':'any'" [attr.max]="field.max ?? null" [formControlName]="field.key" [attr.aria-label]="field.label">
+              } @else {
+                <input class="control" [type]="field.kind || 'text'" [formControlName]="field.key" [attr.aria-label]="field.label" [attr.aria-required]="field.key==='name'?true:null">
+              }
+            </label>
+            }
+          }
+        </div>
+      </details>
+    }
+    @if(!store.online()){<p class="muted" role="status">{{store.mode()==='local'?'Offline · you can save to this browser.':'Offline · cloud saves require a connection.'}}</p>}
+    @if(row();as saved){<p class="muted">Last saved {{saved.updated | date:'medium'}}</p>}
+    @if(error()){<p class="form-error" role="alert">{{error()}}</p>}
+    <div class="form-actions">@if(unsaved()){<button type="button" class="button" [disabled]="pending()" (click)="discardDraft()">Discard form draft</button>}<a class="button" [routerLink]="['/',collection()]">Cancel</a>
+      @if (collection()==='products' || collection()==='research') {<button type="button" class="button" [disabled]="pending()" (click)="save(true)">Save as draft</button>}
+      <button class="button primary" type="submit" [disabled]="pending()">{{pending()?'Saving…':'Save '+schema().singular}}</button>
+    </div>
+  </form>
+  <aside class="editor-aside">
+    @if (['products','research','orders','price-history'].includes(collection())) {
+      <section class="surface subpanel"><h2><lucide-icon name="calculator" size="19"></lucide-icon> Estimated profit</h2>
+      @if (calculation();as result) {
+        <dl class="metrics-list"><dt>Profit per unit</dt><dd>{{amount(result.unit,values()['currency'])}}</dd><dt>Net profit</dt><dd>{{amount(result.net,values()['currency'])}}</dd>
+        <dt>Margin</dt><dd>{{result.margin===null?'Not evaluated':result.margin.toFixed(1)+'%'}}</dd><dt>ROI</dt><dd>{{result.roi===null?'Not evaluated':result.roi.toFixed(1)+'%'}}</dd>
+        <dt>Break-even price</dt><dd>{{amount(result.breakEven,values()['currency'])}}</dd></dl>
+      } @else {<p class="muted">Enter a selling price and a supplier cost to calculate an estimate.</p>}
+      </section>
+    }
+    @if (collection()==='products' || collection()==='research') {
+      <section class="surface subpanel"><h2><lucide-icon name="chart-no-axes-column-increasing" size="19"></lucide-icon> Research score</h2>
+        <div class="score-heading">{{rating().value===null?'Not evaluated':rating().value+' / 100'}}</div>
+        @if (rating().coverage<100) {<p class="muted">Provisional · {{rating().coverage}}% of scoring weight evaluated</p>}
+        @if (rating().blocked) {<p class="form-error">Approval blocked by a critical risk or failed compliance.</p>}
+        <dl class="metrics-list">@for (item of rating().breakdown;track item.key) {<dt>{{item.label}}</dt><dd>{{item.points===null?'Missing':item.points.toFixed(0)+' / '+item.weight}}</dd>}</dl>
+        <p class="muted">Internal research heuristic. Assessment depends on the evidence you enter.</p>
+      </section>
+    }
+    @if (collection()==='products' && row()) {
+      <section class="surface subpanel"><h2>Related research</h2>
+        @for (entry of linked('research');track entry.id) {<a class="result-link" [routerLink]="['/research',entry.id]">{{text(entry.values['name'])}}</a>}
+        <a class="button" routerLink="/research/new" [queryParams]="{product:id()}">Add market research</a>
+        <a class="button" routerLink="/quotes/new" [queryParams]="{product:id()}">Add supplier quotation</a>
+      </section>
+    }
+    @if (collection()==='inventory' && row()) {
+      <section class="surface subpanel"><h2>Stock balance</h2><dl class="metrics-list"><dt>Available</dt><dd>{{store.stock(id())?.available ?? 'Invalid'}}</dd>
+        <dt>Reserved</dt><dd>{{store.stock(id())?.reserved ?? 'Invalid'}}</dd></dl>
+        <a class="button" routerLink="/movements/new" [queryParams]="{item:id()}">Record movement</a>
+      </section>
+    }
+    @if (collection()==='advertising') {
+      <section class="surface subpanel"><h2>Advertising metrics</h2><dl class="metrics-list">@for (item of metrics();track item[0]) {<dt>{{item[0]}}</dt><dd>{{item[1]===null?'Not evaluated':item[1].toFixed(2)}}</dd>}</dl></section>
+    }
+    @if (collection()==='account-health') {
+      <section class="surface subpanel"><h2>Selling capacity</h2><p>{{snapshot()===null?'Enter the limit and current listing count.':snapshot()+' listings available'}}</p></section>
+    }
+    @if (['documents','expenses'].includes(collection()) && row()) {
+      <section class="surface subpanel"><h2><lucide-icon name="files" size="18"></lucide-icon> Attachment</h2>
+        @if (row()!.values['attachment']) {<button class="button" (click)="downloadAttachment()">Download {{row()!.values['attachment']}}</button>}
+        <label class="button attach-button">{{row()!.values['attachment']?'Replace attachment':'Upload attachment'}}<input class="sr-only" type="file" accept=".pdf,.txt,.jpg,.jpeg,.png,.webp" (change)="upload($event)"></label>
+        <p class="muted">PDF, TXT, JPEG, PNG, or WebP. Maximum 5 MB.</p>
+      </section>
+    }
+    @if (collection()==='listings') {
+      <section class="surface subpanel"><h2>Listing preparation</h2><p>{{text(values()['name']).length}} characters @if(titleLimit()){ / {{titleLimit()}} eBay limit}</p>
+        @if(repeatedWords().length){<p>Repeated words: {{repeatedWords().join(', ')}}</p>}
+        @if(missingListing().length){<p class="muted">Missing fields: {{missingListing().join(', ')}}</p>}
+        <div class="inline-actions"><button class="button compact" (click)="copy('name')">Copy title</button><button class="button compact" (click)="copy('description')">Copy description</button>
+        @if(!values()['description']){<button class="button compact" (click)="listingTemplate()">Use description template</button>}</div>
+      </section>
+    }
+  </aside>
+</div>
+} @else {<p class="muted" role="status">Loading record…</p>}

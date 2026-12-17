@@ -1,0 +1,11 @@
+*, *::before, *::after { box-sizing: border-box; }
+html { margin: 0; }
+body { margin: 0; min-inline-size: 0; }
+button, input, select, textarea { font: inherit; }
+button, a, select, input { -webkit-tap-highlight-color: transparent; }
+button, summary, select { cursor: pointer; }
+img, svg { display: block; }
+img { max-inline-size: 100%; }
+table { border-collapse: collapse; }
+summary { list-style: none; }
+summary::-webkit-details-marker { display: none; }

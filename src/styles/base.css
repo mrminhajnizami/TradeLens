@@ -1,0 +1,10 @@
+html { color-scheme: light; background: var(--bg); }
+body { background: var(--bg); color: var(--text); font-family: var(--font); font-size: 14px; line-height: 1.45; }
+a { color: var(--accent); text-decoration: none; }
+a:hover { text-decoration: underline; }
+button { color: inherit; }
+button:disabled { cursor: default; opacity: .47; }
+:focus-visible { outline: var(--focus-width) solid var(--focus); outline-offset: 3px; }
+input[type=checkbox], input[type=range] { accent-color: var(--action); }
+input[type=checkbox] { inline-size: 16px; block-size: 16px; margin: 0; }
+lucide-icon { display: inline-flex; flex: none; vertical-align: middle; }

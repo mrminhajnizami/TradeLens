@@ -1,0 +1,144 @@
+@if (welcome()) {
+  <div class="welcome-screen" aria-hidden="true">
+    <div class="welcome-brand">
+      <img src="brand.svg" alt="" width="60" height="60">
+      <strong>TradeLens</strong>
+    </div>
+  </div>
+}
+<a class="skip-link" href="#main" (click)="$event.preventDefault();main.focus()">Skip to content</a>
+<div class="shell" [class.shell-collapsed]="collapsed()">
+  @if (drawer()) {<button class="drawer-backdrop" aria-label="Close navigation" (click)="drawer.set(false)"></button>}
+  <aside class="sidebar" [class.drawer-open]="drawer()" id="main-navigation">
+    <div class="brand-row">
+      <a routerLink="/dashboard" class="brand" aria-label="TradeLens dashboard">
+        <img src="brand.svg" alt="" width="33" height="33"><span class="nav-copy"><strong>TradeLens</strong><small>E-commerce Intelligence</small></span>
+      </a>
+      <button class="icon-button sidebar-toggle" type="button" (click)="toggleSidebar()" [attr.aria-label]="collapsed() ? 'Expand navigation' : 'Collapse navigation'">
+        <lucide-icon [name]="collapsed() ? 'menu' : 'chevrons-left'" size="17"></lucide-icon>
+      </button>
+    </div>
+    <nav class="navigation" aria-label="Main navigation">
+      <a class="nav-link" routerLink="/dashboard" routerLinkActive="active" ariaCurrentWhenActive="page" title="Dashboard">
+        <lucide-icon name="house" size="19"></lucide-icon><span class="nav-copy">Dashboard</span>
+      </a>
+      @for (group of groups; track group.name) {
+        <div class="nav-group">
+          <button class="nav-heading nav-copy" type="button" [attr.aria-expanded]="groupOpen(group.name)" (click)="toggleGroup(group.name)">
+            {{group.name}} <lucide-icon [name]="groupOpen(group.name) ? 'chevron-down':'chevron-right'" size="13"></lucide-icon>
+          </button>
+          @if (groupOpen(group.name) || collapsed()) {
+            @for (link of group.links; track link[0]; let index = $index) {
+              <a class="nav-link" [class.nav-secondary]="group.name === 'Sourcing' && [1,3].includes(index) || group.name === 'Operations' && index > 2 || group.name === 'Product Intelligence' && index > 5 || group.name === 'Management' && index > 1"
+                [class.active]="active(link[0])" [attr.aria-current]="active(link[0])?'page':null" [routerLink]="['/',link[0]]" [title]="link[1]">
+                <lucide-icon [name]="link[2]" size="19"></lucide-icon><span class="nav-copy">{{link[1]}}</span>
+              </a>
+            }
+            @if (group.name !== 'Management') {
+              <details class="nav-more"><summary class="nav-link"><lucide-icon name="more-horizontal" size="19"></lucide-icon><span class="nav-copy">More {{group.name === 'Product Intelligence' ? 'research' : group.name.toLowerCase()}}</span></summary>
+                @for (link of group.links; track link[0]; let index = $index) {
+                  @if (group.name === 'Sourcing' && [1,3].includes(index) || group.name === 'Operations' && index > 2 || group.name === 'Product Intelligence' && index > 5) {
+                    <a class="nav-link" [class.active]="active(link[0])" [routerLink]="['/',link[0]]" [title]="link[1]"><lucide-icon [name]="link[2]" size="18"></lucide-icon><span class="nav-copy">{{link[1]}}</span></a>
+                  }
+                }
+              </details>
+            }
+            @if (group.name === 'Management') {
+              <details class="nav-more"><summary class="nav-link"><lucide-icon name="more-horizontal" size="19"></lucide-icon><span class="nav-copy">More management</span></summary>
+                @for (link of group.links.slice(2); track link[0]) {
+                  <a class="nav-link" [class.active]="active(link[0])" [routerLink]="['/',link[0]]" [title]="link[1]"><lucide-icon [name]="link[2]" size="18"></lucide-icon><span class="nav-copy">{{link[1]}}</span></a>
+                }
+              </details>
+            }
+          }
+        </div>
+      }
+      <div class="nav-group nav-settings">
+        <a class="nav-link" routerLink="/settings" routerLinkActive="active" ariaCurrentWhenActive="page" title="Settings"><lucide-icon name="settings" size="19"></lucide-icon><span class="nav-copy">Settings</span></a>
+      </div>
+    </nav>
+    <div class="sidebar-foot nav-copy"><span class="workspace-dot"></span>{{store.mode() === 'cloud' ? 'Cloud workspace' : 'Local workspace'}}</div>
+  </aside>
+  <div class="shell-content">
+    <header class="topbar">
+      <button type="button" class="icon-button mobile-menu" aria-label="Open navigation" [attr.aria-expanded]="drawer()" (click)="toggleSidebar()"><lucide-icon name="menu"></lucide-icon></button>
+      <button class="global-search" type="button" (click)="open('search')" aria-label="Search products, suppliers, orders, and notes">
+        <lucide-icon name="search" size="18"></lucide-icon><span>Search products, suppliers, orders, notes...</span><kbd>Ctrl + K</kbd>
+      </button>
+      <div class="header-tools">
+        <label class="date-control" title="Dashboard date range"><lucide-icon name="calendar-days" size="17"></lucide-icon><select aria-label="Dashboard date range" class="control compact" [ngModel]="period()" (ngModelChange)="setPeriod($event)">@for (period of periods; track period) {<option>{{period}}</option>}</select></label>
+        <div class="header-actions">
+          <button class="icon-button notification-icon" type="button" (click)="open('notifications')" [attr.aria-label]="'Notifications ('+unread()+' unread)'"><lucide-icon name="bell" size="22"></lucide-icon>@if (unread()) {<i></i>}</button>
+          <div class="menu-anchor">
+            <button class="icon-button theme-icon" type="button" aria-label="Change theme" [attr.aria-expanded]="menu()==='theme'" (click)="menu.set(menu()==='theme'?null:'theme')"><lucide-icon [name]="store.dark()?'moon':'sun'" size="19"></lucide-icon></button>
+            @if (menu() === 'theme') {<div class="popover theme-menu">@for (theme of themes; track theme) {<button class="menu-item" (click)="store.setTheme(theme); menu.set(null)"><span>{{theme === 'light' ? 'Light' : theme === 'dark' ? 'Dark' : 'System'}}</span>@if (store.theme()===theme) {<lucide-icon name="check" size="15"></lucide-icon>}</button>}</div>}
+          </div>
+        </div>
+        <button class="icon-button guide-icon" type="button" aria-label="User guide" title="User guide" (click)="open('help')">
+          <lucide-icon name="book-open" size="18"></lucide-icon>
+        </button>
+      </div>
+    </header>
+    <main #main id="main" tabindex="-1" class="main-content">
+      @if (store.demo() && !active('dashboard')) {<div class="demo-banner"><span><strong>Demo mode</strong> · Sample records</span><button type="button" class="text-button" (click)="store.setDemo(false).catch(store.notify.bind(store))">Exit demo</button></div>}
+      <router-outlet></router-outlet>
+    </main>
+  </div>
+</div>
+@if (store.message(); as message) {<div class="toast" [class.error-text]="message.error" role="status"><lucide-icon [name]="message.error?'shield-alert':'circle-check'" size="20"></lucide-icon>{{message.text}}<button class="icon-button" aria-label="Dismiss" (click)="store.message.set(null)"><lucide-icon name="x" size="17"></lucide-icon></button></div>}
+<dialog class="workspace-dialog" #dialog (click)="backdrop($event)" aria-labelledby="panel-title">
+  <div class="dialog-content">
+    <header class="dialog-heading">
+      <h2 id="panel-title">{{panel() === 'search' ? 'Search workspace' : panel() === 'help' ? 'User guide' : 'Notifications'}}</h2>
+      <button class="icon-button" aria-label="Close" (click)="dialog.close()"><lucide-icon name="x"></lucide-icon></button>
+    </header>
+    @if (panel() === 'search') {
+      <input class="control" type="search" placeholder="Search records..." aria-label="Search records" [ngModel]="query()" (ngModelChange)="updateQuery($event)">
+      @for (group of results(); track group.name) {
+        <h3 class="menu-caption">{{group.name}}</h3>
+        @for (row of group.rows; track row.id) {<a class="result-link" [routerLink]="['/',row.collection,row.id]" (click)="dialog.close()">{{label(row)}} <lucide-icon name="arrow-right" size="16"></lucide-icon></a>}
+      } @empty {<p class="muted">{{query() ? 'No matching records found.' : 'Search your workspace or open a record to add it to your recent list.'}}</p>}
+    }
+    @if (panel() === 'help') {
+      <div class="tabs guide-tabs" role="group" aria-label="Guide section">
+        <button [class.selected]="guideTab()==='workflows'" [attr.aria-pressed]="guideTab()==='workflows'" (click)="guideTab.set('workflows')">What you can do</button>
+        <button [class.selected]="guideTab()==='glossary'" [attr.aria-pressed]="guideTab()==='glossary'" (click)="guideTab.set('glossary')">Glossary</button>
+      </div>
+      @if (guideTab()==='workflows') {
+        <div class="guide-links">
+          <a class="result-link" routerLink="/products" (click)="dialog.close()"><lucide-icon name="search" size="18"></lucide-icon><span><strong>Research products</strong><small>Save candidates, compare markets and estimate profit.</small></span><lucide-icon name="arrow-right" size="16"></lucide-icon></a>
+          <a class="result-link" routerLink="/inventory" (click)="dialog.close()"><lucide-icon name="package" size="18"></lucide-icon><span><strong>Manage stock</strong><small>Set reorder levels and record receipts, reservations and dispatches.</small></span><lucide-icon name="arrow-right" size="16"></lucide-icon></a>
+          <a class="result-link" routerLink="/orders" (click)="dialog.close()"><lucide-icon name="shopping-bag" size="18"></lucide-icon><span><strong>Track orders and expenses</strong><small>Record order status, fees and costs, then review sales by currency.</small></span><lucide-icon name="arrow-right" size="16"></lucide-icon></a>
+          <a class="result-link" routerLink="/reports" (click)="dialog.close()"><lucide-icon name="chart-column" size="18"></lucide-icon><span><strong>Review and export reports</strong><small>Filter records by date, market or client. Back up your workspace in Settings.</small></span><lucide-icon name="arrow-right" size="16"></lucide-icon></a>
+        </div>
+        <section class="guide-samples" aria-label="Spreadsheet import practice">
+          <h3>Practice importing Excel files</h3>
+          <p class="muted">Open a record page and choose <strong>Import</strong>. Check the column matches, then choose <strong>Validate and import</strong>.</p>
+          @if (store.mode()==='local') {
+            <button class="button compact" type="button" (click)="store.setDemo(!store.demo()).catch(error => store.notify(error,true))">
+              {{store.demo() ? 'Exit demo mode' : 'Enter demo mode'}}
+            </button>
+            @if (store.demo()) {<p class="muted">Demo mode is on. Imports here stay in the demo workspace.</p>}
+          }
+          <ul class="sample-list">
+            @for (sample of samples;track sample.collection) {
+              <li>
+                <span><a [routerLink]="['/',sample.collection]" (click)="dialog.close()">{{sample.label}}</a><small>{{sample.detail}}</small></span>
+                <a class="button compact" [href]="'samples/'+sample.file" download [attr.aria-label]="'Download '+sample.label+' sample'"><lucide-icon name="arrow-down-to-line" size="14"></lucide-icon> Excel</a>
+              </li>
+            }
+          </ul>
+        </section>
+      } @else {
+        <input class="control" type="search" placeholder="Find a term..." aria-label="Find a term" [ngModel]="query()" (ngModelChange)="updateQuery($event)">
+        <dl class="glossary">@for (term of glossary(); track term[0]) {<dt>{{term[0]}}</dt><dd>{{term[1]}}</dd>} @empty {<dd>No matching terms.</dd>}</dl>
+      }
+    }
+    @if (panel() === 'notifications') {
+      @if (unread()) {<button class="button" (click)="mark(alertIds())">Mark all as read</button>}
+      @for (alert of alerts(); track alert.id) {
+        <a class="result-link" [routerLink]="['/',alert.row.collection,alert.row.id]" (click)="mark([alert.id]); dialog.close()">{{alert.label}} @if (!store.prefs().read.includes(alert.id)) {<span class="workspace-dot" aria-label="Unread"></span>}</a>
+      } @empty {<p class="muted">You’re up to date. Alerts will appear as records need attention.</p>}
+    }
+  </div>
+</dialog>

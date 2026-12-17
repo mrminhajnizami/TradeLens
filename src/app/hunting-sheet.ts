@@ -2,237 +2,576 @@ import { Component, ElementRef, HostListener, computed, inject, signal, viewChil
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
 import { LucideAngularModule } from 'lucide-angular';
-import { excel, mappedValues, parseTable } from './files';
+import { number, amount, createEntry, currencies, enumValue, type Entry, type Value, type Values } from './model';
 import { profit } from './finance';
-import { amount, createEntry, currencies, enumValue, number, type Entry, type Value, type Values } from './model';
+import { download, toCsv } from './files';
+import { classifyFee, columnValue, emptyCell, exportHuntingFile, normalizeHeader, readHuntingWorkbook, suggestColumn, type IncomingTab } from './hunting-workbook';
+import { currencyIn, customKinds, defaultHuntingSheet, examplePreset, externalUrl, makeSheet, parseSheetValue, sheetTemplate, sheetTemplates, templateColumns,
+  type HuntingConfig, type SheetColumn, type SheetKind, type SheetPreset } from './sheet-config';
 import { Workspace } from './workspace';
 
-interface SheetDraft {
-  id:string;
-  scope:string;
-  previous?:Entry;
-  values:Values;
-  error?:string;
-}
-
-const columns = [
-  {key:'name', label:'Product name', kind:'text', width:'wide'},
-  {key:'supplierUrl', label:'Source link', kind:'url', width:'link'},
-  {key:'url', label:'eBay / listing link', kind:'url', width:'link'},
-  {key:'currency', label:'Currency', kind:'currency', width:'currency'},
-  {key:'cost', label:'Source price', kind:'number', width:'number'},
-  {key:'price', label:'Sale price', kind:'number', width:'number'},
-  {key:'marketRate', label:'Marketplace fee (%)', kind:'number', width:'number', max:100},
-  {key:'marketplaceFee', label:'Marketplace fee / unit', kind:'output', width:'number'},
-  {key:'unit', label:'Profit / unit', kind:'output', width:'number'},
-  {key:'roi', label:'ROI (%)', kind:'output', width:'number'},
-  {key:'adRate', label:'Ad rate (%)', kind:'number', width:'number', max:100},
-  {key:'notes', label:'Notes', kind:'notes', width:'wide'},
-] as const;
-
-const editableColumns=columns.filter(column=>column.kind!=='output');
-const normalizeHeader=(value:string)=>value.toLowerCase().replace(/[^a-z0-9]/g,'');
-const spreadsheetValue=(values:Values,key:string)=>key==='currency'
-  ? enumValue(values[key]??null,'USD')
-  : values[key]??null;
-
-function productSheetKey(row:Entry) {
-  if(row.collection!=='products')return row.id;
-  return JSON.stringify(editableColumns.map(column=>{
-    const value=spreadsheetValue(row.values,column.key);
-    return column.kind==='number'?number(value):enumValue(value).trim();
-  }));
-}
-interface ImportPreview {name:string; rows:Entry[]; errors:string[]; scope:string;}
-const errorText=(error:unknown)=>error instanceof Error?error.message:String(error);
+interface SheetDraft {id:string; scope:string; previous?:Entry; values:Values; error?:string;}
+type FeeUnit=''|'amount'|'percent';
+interface ImportState {name:string; tabs:IncomingTab[]; tab:number; header:number; mapping:string[]; scope:string;}
+const errorText=(error:unknown)=>error && typeof error==='object'&&'message' in error?String(error.message):String(error);
+const hasValue=(value:Value|undefined)=>value!==null&&value!==undefined&&value!=='';
+const defaultsKey=(sheet:string,key:string)=>'sheetDefault_'+sheet+'_'+key;
+const fieldsForImport=(columns:SheetColumn[])=>columns.filter(column=>column.kind!=='output');
 
 @Component({selector:'tl-hunting-sheet',imports:[FormsModule,RouterLink,LucideAngularModule],templateUrl:'./hunting-sheet.html'})
 export class HuntingSheet {
   readonly store=inject(Workspace);
-  readonly columns=columns;
-  readonly currencies=currencies;
+  readonly templates=sheetTemplates;
+  readonly types=customKinds;
+  readonly symbols=['+','-','*','/'] as const;
+  readonly externalUrl=externalUrl;
   readonly query=signal('');
   readonly page=signal(1);
   readonly saving=signal(false);
   readonly spreadsheetBusy=signal(false);
-  readonly preview=signal<ImportPreview|null>(null);
-  readonly activePreview=computed(()=>this.preview()?.scope===this.scope()?this.preview():null);
-  readonly exportCount=computed(()=>this.filtered().length);
+  readonly panel=signal<'sheets'|'columns'|'defaults'|'filters'|'bulk'|'export'|''>('');
+  readonly selected=signal<string[]>([]);
+  readonly editing=signal<HuntingConfig|null>(null);
+  readonly templateChoice=signal('ebay');
+  readonly sheetName=signal('');
+  readonly showArchived=signal(false);
+  readonly selectedDefaultMode=signal('future');
+  readonly defaultKey=signal('');
+  readonly defaultValue=signal<Value>(null);
+  readonly bulkKey=signal('');
+  readonly bulkValue=signal<Value>(null);
+  readonly filterKey=signal('name');
+  readonly filterValue=signal('');
+  readonly presetName=signal('');
+  readonly presetChoice=signal('');
+  readonly presets=computed(()=>[examplePreset,...this.store.prefs().huntingPresets]);
+  readonly presetDetail=computed(()=>this.presets().find(item=>item.id===this.presetChoice()));
+  readonly presetSource=signal('');
+  readonly presetVerified=signal('');
+  readonly mappingName=signal('');
+  readonly rawImport=signal<ImportState|null>(null);
+  readonly feeUnit=signal<FeeUnit>('');
+  readonly applyImportDefaults=signal(false);
+  readonly fixes=signal<Record<string,Value>>({});
+  readonly exportFormat=signal('xlsx');
+  readonly exportScope=signal('filtered');
+  readonly exportFields=signal('visible');
   readonly draftGrid=viewChild<ElementRef<HTMLElement>>('draftGrid');
-  private readonly drafts=signal<SheetDraft[]>([]);
-  private readonly scope=computed(()=>JSON.stringify([this.store.mode(),this.store.demo(),this.store.identity()]));
-  readonly changes=computed(()=>this.drafts().filter(row=>row.scope===this.scope()));
-  private readonly filtered=computed(()=>{
-    const query=this.query().trim().toLowerCase();
-    return this.store.entries('products').filter(row=>row.values['status']!=='Archived' &&
-      ['name','sku','supplierUrl','url','notes'].some(key=>enumValue(row.values[key]).toLowerCase().includes(query)))
-      .sort((a,b)=>b.created.localeCompare(a.created));
+
+  readonly sheetList=computed(()=>{
+    const saved=this.store.prefs().huntingSheets;
+    return saved.some(sheet=>sheet.id==='main')?saved:[defaultHuntingSheet,...saved];
   });
-  readonly pageSize=25;
-  readonly pages=computed(()=>Math.max(1,Math.ceil(this.filtered().length/this.pageSize)));
+  readonly sheet=computed(()=>this.sheetList().find(item=>item.id===this.store.prefs().huntingActive&&!item.archived)??this.sheetList()[0]);
+  readonly collection=computed(()=>sheetTemplate(this.sheet().template).collection);
+  readonly allColumns=computed(()=>this.sheet().columns);
+  readonly columns=computed(()=>[
+    ...this.allColumns().filter(column=>!column.hidden&&column.pinned),
+    ...this.allColumns().filter(column=>!column.hidden&&!column.pinned),
+  ]);
+  readonly defaultColumn=computed(()=>this.editableColumns().find(column=>column.key===this.defaultKey()));
+  readonly editableColumns=computed(()=>fieldsForImport(this.allColumns()));
+  readonly scope=computed(()=>JSON.stringify([this.store.mode(),this.store.demo(),this.store.identity(),this.sheet().id]));
+  readonly draftItems=signal<SheetDraft[]>([]);
+  readonly changes=computed(()=>this.draftItems().filter(row=>row.scope===this.scope()));
+  readonly previousDrafts=signal<SheetDraft[]|null>(null);
+  readonly source=computed(()=>{
+    const filter=sheetTemplate(this.sheet().template).filter;
+    return this.store.entries(this.collection()).filter(row=>row.values['status']!=='Archived'&&(!filter||row.values[filter.key]===filter.value||filter.value==='eBay'&&!hasValue(row.values[filter.key])));
+  });
+  readonly filtered=computed(()=>{
+    const query=this.query().trim().toLowerCase(), {filter,sort}=this.sheet(), columns=this.allColumns();
+    const includes=(value:unknown,needle:string)=>String(value??'').toLowerCase().includes(needle.toLowerCase());
+    const entries=this.source().filter(row=>
+      (!query||columns.some(column=>includes(row.values[column.key],query)))&&(!filter?.value||includes(row.values[filter.key],filter.value)));
+    if(!sort)return entries.sort((a,b)=>b.created.localeCompare(a.created));
+    return entries.sort((a,b)=>{
+      const left=a.values[sort.key], right=b.values[sort.key];
+      const order=typeof left==='number'&&typeof right==='number'?left-right:String(left??'').localeCompare(String(right??''),undefined,{numeric:true});
+      return sort.descending?-order:order;
+    });
+  });
+  readonly exportCount=computed(()=>this.filtered().length);
+  readonly pages=computed(()=>Math.max(1,Math.ceil(this.filtered().length/25)));
   readonly currentPage=computed(()=>Math.min(this.page(),this.pages()));
   readonly rows=computed(()=>{
     const edited=new Map(this.changes().map(row=>[row.id,row]));
-    const offset=(this.currentPage()-1)*this.pageSize;
-    return [...this.changes().filter(row=>!row.previous), ...this.filtered().slice(offset,offset+this.pageSize).map(row=>
+    const offset=(this.currentPage()-1)*25;
+    return [...this.changes().filter(row=>!row.previous),...this.filtered().slice(offset,offset+25).map(row=>
       edited.get(row.id)??{id:row.id,scope:this.scope(),previous:row,values:row.values}
-    )].map(row=>{
-      const currency=enumValue(row.values['currency'])||'USD';
-      return {...row,currency,isDirty:edited.has(row.id),result:profit({...row.values,quantity:1})};
+    )].map(row=>({...row,currency:enumValue(row.values['currency'],'USD'),isDirty:edited.has(row.id),result:profit({...row.values,quantity:1})}));
+  });
+  readonly activeImport=computed(()=>this.rawImport()?.scope===this.scope()?this.rawImport():null);
+  readonly headers=computed(()=>this.activeImport()?.tabs[this.activeImport()!.tab]?.rows[this.activeImport()!.header]??[]);
+  readonly importPreview=computed(()=>{
+    const state=this.activeImport();
+    if(!state)return {valid:[],errors:[],warnings:[]};
+    const columns=this.editableColumns(), missing=columns.filter(column=>column.required&&!state.mapping.includes(column.key)&&
+      !(this.applyImportDefaults()&&hasValue(this.sheet().defaults[column.key])));
+    const valid:Entry[]=[], errors:{line:number; message:string; name:string}[]=[], warnings:string[]=[];
+    if(missing.length)return {valid,errors:[{line:0,message:'Map '+missing.map(column=>column.label).join(', ')+' before importing.',name:''}],warnings};
+    state.tabs[state.tab].rows.slice(state.header+1).forEach((row,index)=>{
+      if(!row.some(cell=>hasValue(cell.value)||cell.link))return;
+      const line=index+state.header+2;
+      const values=this.newValues(this.applyImportDefaults());
+      const detectedCurrencies=new Set<string>();
+      try {
+        for(const [position,target] of state.mapping.entries()){
+          if(!target)continue;
+          const cell=row[position]??emptyCell;
+          const replacement=this.fixes()[line+':'+target];
+          if(!hasValue(replacement)&&!hasValue(cell.value)&&!cell.link)continue;
+          let key=target;
+          if(target==='ambiguousFee'){
+            const unit=this.feeUnit()||classifyFee(cell);
+            if(!unit)throw new Error('Choose whether Marketplace fee is a percentage or a currency amount.');
+            key=unit==='percent'?'marketRate':'marketplaceAmount';
+          }
+          const column=columns.find(item=>item.key===key);
+          if(!column)continue;
+          if(column.kind==='currency'&&!['importedProfit'].includes(key)){
+            const detected=hasValue(replacement)?currencyIn(String(replacement)):cell.currency??currencyIn(String(cell.value??''));
+            if(detected)detectedCurrencies.add(detected);
+          }
+          if(hasValue(replacement)||cell.value!==null||cell.link){
+            values[key]=parseSheetValue(column,replacement??columnValue(cell,column));
+            delete values[defaultsKey(this.sheet().id,key)];
+          }
+        }
+        for(const column of columns.filter(item=>this.fixes()[line+':'+item.key]!==undefined)){
+          values[column.key]=parseSheetValue(column,this.fixes()[line+':'+column.key]);
+          delete values[defaultsKey(this.sheet().id,column.key)];
+        }
+        const explicitCurrency=state.mapping.some((key,position)=>key==='currency'&&hasValue(row[position]?.value))||hasValue(this.fixes()[line+':currency']);
+        if(detectedCurrencies.size>1||explicitCurrency&&detectedCurrencies.size&&!detectedCurrencies.has(String(values['currency'])))
+          throw new Error('Currency symbols or codes conflict. Use the same currency for every amount in this row.');
+        if(!explicitCurrency&&detectedCurrencies.size){
+          values['currency']=[...detectedCurrencies][0];
+          delete values[defaultsKey(this.sheet().id,'currency')];
+        }
+        this.validate(values);
+        const result=profit({...values,quantity:1});
+        if(result){
+          const notes:string[]=[];
+          const currency=String(values['currency']??'USD');
+          const importedProfit=values['importedProfit'], importedRoi=values['importedRoi'];
+          if(typeof importedProfit==='number'&&Math.abs(importedProfit-result.unit)>.015)
+            notes.push('Profit '+amount(importedProfit,currency)+' in the workbook, '+amount(result.unit,currency)+' in TradeLens.');
+          if(typeof importedRoi==='number'&&result.roi!==null&&Math.abs(importedRoi-result.roi)>.015)
+            notes.push('ROI '+importedRoi.toFixed(2)+'% in the workbook, '+result.roi.toFixed(2)+'% in TradeLens.');
+          if(notes.length)warnings.push('Row '+line+' · '+values['name']+' has a different profit or ROI. '+notes.join(' '));
+        }
+        valid.push(createEntry(this.collection(),values));
+      } catch(error) {errors.push({line,message:errorText(error),name:enumValue(values['name'])});}
     });
+    return {valid,errors,warnings};
   });
 
-  add() {
-    const prefs=this.store.prefs();
+  columnWidth(column:SheetColumn) {
+    return Math.min(500,Math.max(80,column.width??(column.kind==='url'||column.key==='name'||column.kind==='notes'?160:105)));
+  }
+  tableWidth() {return 202+this.columns().reduce((width,column)=>width+this.columnWidth(column),0);}
+  pinOffset(index:number){return this.columns().slice(0,index).filter(column=>column.pinned).reduce((width,column)=>width+this.columnWidth(column),0);}
+  inputType(column:SheetColumn){
+    return ['number','percentage','currency'].includes(column.kind)?'number':column.kind==='date'?'date':column.kind==='url'?'url':'text';
+  }
+  setOptions(index:number,raw:string){this.editColumn(index,'options',raw.split(',').map(option=>option.trim()).filter(Boolean));}
+  mappingLabel(key:string){return key==='ambiguousFee'?'Marketplace fee':this.allColumns().find(column=>column.key===key)?.label??key;}
+  previewProfit(row:Entry) {
+    const result=profit({...row.values,quantity:1});
+    return result?' · '+amount(result.unit,row.values['currency'])+' profit / unit':'';
+  }
+  sourceValue(line:number,key:string){
+    const state=this.activeImport();
+    return state?.tabs[state.tab].rows[line-1]?.[state.mapping.indexOf(key)]?.value??'';
+  }
+  async persistSheet(sheet:HuntingConfig,activate=false){
+    try {
+      await this.store.settings(current=>({
+        huntingSheets:[...current.huntingSheets.filter(item=>item.id!==sheet.id),sheet],
+        ...(activate?{huntingActive:sheet.id}:{}),
+      }));
+    } catch(error){this.store.notify(error,true);throw error;}
+  }
+  async selectSheet(id:string) {
+    if(this.saving()||this.spreadsheetBusy())return;
+    await this.store.settings({huntingActive:id}).catch(error=>this.store.notify(error,true));
+    this.page.set(1);this.query.set('');this.selected.set([]);this.editing.set(null);this.panel.set('');
+  }
+  async createSheet(duplicate=false) {
+    const name=this.sheetName().trim();
+    if(!name){this.store.notify('Enter a sheet name.',true);return;}
     const id=crypto.randomUUID();
-    const row:SheetDraft={id,scope:this.scope(),values:{currency:prefs.currency,status:'Draft',market:prefs.market,platform:prefs.platform}};
-    this.drafts.update(drafts=>[row,...drafts]);
-    requestAnimationFrame(()=>this.draftGrid()?.nativeElement.querySelector<HTMLInputElement>('[data-row="'+id+'"] [data-column="name"]')?.focus());
+    const sheet=duplicate?{...structuredClone(this.sheet()),id,name}:makeSheet(this.templateChoice(),id,name);
+    try{await this.persistSheet({...sheet,archived:false},true);this.sheetName.set('');await this.selectSheet(id);}catch{}
   }
-  change(row:SheetDraft,key:string,value:Value) {
-    const numeric=columns.some(column=>column.key===key&&column.kind==='number');
-    const clean=typeof value==='string'
-      ? value.trim()==='' ? null : numeric ? Number(value) : value
-      : value;
-    const values={...row.values,[key]:clean};
-    if(row.previous && columns.every(column=>(values[column.key]??null)===(row.previous?.values[column.key]??null))){
-      this.discard(row.id,row.scope);
-      return;
+  async renameSheet(){
+    const name=this.sheetName().trim();
+    if(!name)return;
+    try {await this.persistSheet({...this.sheet(),name});this.sheetName.set('');}catch{}
+  }
+  async archiveSheet(sheet:HuntingConfig) {
+    if(sheet.id==='main')return;
+    try {
+      await this.persistSheet({...sheet,archived:!sheet.archived});
+      if(sheet.id===this.store.prefs().huntingActive)await this.selectSheet('main');
+    } catch {}
+  }
+  togglePanel(panel:ReturnType<typeof this.panel>) {
+    if(this.panel()===panel){this.panel.set('');return;}
+    if(panel==='columns')this.editing.set(structuredClone(this.sheet()));
+    if(panel==='filters'){this.filterKey.set(this.sheet().filter?.key??'name');this.filterValue.set(this.sheet().filter?.value??'');}
+    this.panel.set(panel);
+  }
+  editColumn(index:number,key:keyof SheetColumn,value:unknown) {
+    this.editing.update(state=>state&&{...state,columns:state.columns.map((column,i)=>i===index?{...column,[key]:value}:column)});
+  }
+  editFormula(index:number,key:'left'|'right'|'operator',value:string) {
+    const column=this.editing()?.columns[index];
+    if(column?.formula)this.editColumn(index,'formula',{...column.formula,[key]:value});
+  }
+  moveColumn(index:number,direction:number) {
+    this.editing.update(state=>{
+      if(!state||!state.columns[index+direction])return state;
+      const columns=[...state.columns];
+      [columns[index],columns[index+direction]]=[columns[index+direction],columns[index]];
+      return {...state,columns};
+    });
+  }
+  addCustom(label:string,kind:SheetKind) {
+    if(!label.trim())return;
+    const column:SheetColumn={key:'custom_'+crypto.randomUUID(),label:label.trim(),kind,
+      ...(kind==='output'?{formula:{left:'price',operator:'-',right:'cost'} as const}:{})};
+    this.editing.update(sheet=>sheet&&{...sheet,columns:[...sheet.columns,column]});
+    return column;
+  }
+  async saveColumns(restore=false) {
+    const edited=this.editing();
+    if(!edited)return;
+    const original=templateColumns(edited.template);
+    const columns=restore?[...original,...edited.columns.filter(column=>column.key.startsWith('custom_')).map(column=>({...column,hidden:true}))]:edited.columns;
+    const labels=columns.map(column=>normalizeHeader(column.label));
+    if(labels.some(label=>!label)||new Set(labels).size!==labels.length){this.store.notify('Use a distinct, non-empty label for each column.',true);return;}
+    try {await this.persistSheet({...edited,columns});this.panel.set('');}catch{}
+  }
+  chooseDefault(key:string) {
+    this.defaultKey.set(key);
+    this.defaultValue.set(this.sheet().defaults[key]??null);
+  }
+  newValues(includeDefaults=true):Values {
+    const prefs=this.store.prefs(), sheet=this.sheet(), template=sheetTemplate(sheet.template);
+    const values:Values={currency:prefs.currency,market:prefs.market,platform:template.platform??prefs.platform,status:template.filter?.key==='status'?template.filter.value:'Draft'};
+    if(includeDefaults)for(const [key,value] of Object.entries(sheet.defaults)){
+      if(!hasValue(value))continue;
+      values[key]=value;
+      values[defaultsKey(sheet.id,key)]=JSON.stringify(value);
     }
-    const updated={...row,values,error:undefined};
-    this.drafts.update(drafts=>drafts.some(draft=>draft.id===row.id&&draft.scope===row.scope)?
-      drafts.map(draft=>draft.id===row.id&&draft.scope===row.scope?updated:draft):[...drafts,updated]);
+    return values;
   }
-  discard(id:string,scope=this.scope()) {
-    this.drafts.update(drafts=>drafts.filter(row=>row.id!==id||row.scope!==scope));
+  async saveDefault() {
+    const sheet=this.sheet(), key=this.defaultKey(), column=this.editableColumns().find(item=>item.key===key);
+    if(!column)return;
+    try {
+      const value=parseSheetValue(column,this.defaultValue());
+      const previous=sheet.defaults[key];
+      const mode=this.selectedDefaultMode();
+      const marker=defaultsKey(sheet.id,key);
+      const targets=this.source().filter(row=>mode==='all'||(mode==='selected'&&this.selected().includes(row.id))||
+        (mode==='matching'&&hasValue(previous)&&row.values[marker]===JSON.stringify(previous)&&row.values[key]===previous));
+      if(targets.length&&!confirm('Apply this default to '+targets.length+' saved records?'))return;
+      await this.persistSheet({...sheet,defaults:{...sheet.defaults,[key]:value}});
+      for(const entry of targets){
+        const row=this.asDraft(entry);
+        this.updateDraft({...row,values:{...row.values,[key]:value,[marker]:JSON.stringify(value)}});
+      }
+      this.store.notify(targets.length?'Default saved. Review the proposed row changes and select Save changes.':'Default saved for future entries.');
+    } catch(error){this.store.notify(error,true);}
+  }
+  async savePreset() {
+    if(!this.presetName().trim())return;
+    const preset:SheetPreset={id:crypto.randomUUID(),name:this.presetName().trim(),values:{...this.sheet().defaults},
+      source:this.presetSource().trim(),verified:this.presetVerified()};
+    await this.store.settings(current=>({huntingPresets:[...current.huntingPresets.filter(item=>item.name!==preset.name),preset]})).then(()=>this.store.notify('Preset saved.')).catch(error=>this.store.notify(error,true));
+  }
+  async usePreset(id:string) {
+    const preset=this.presets().find(item=>item.id===id);
+    if(!preset)return;
+    try{
+      const values=Object.fromEntries(Object.entries(preset.values).filter(([key])=>this.editableColumns().some(column=>column.key===key)));
+      await this.persistSheet({...this.sheet(),defaults:{...this.sheet().defaults,...values}});
+      this.chooseDefault(this.defaultKey());
+      this.store.notify('Preset applied to future entries.');
+    }catch{}
+  }
+  async filterRows() {
+    try{await this.persistSheet({...this.sheet(),filter:{key:this.filterKey(),value:this.filterValue().trim()}});this.page.set(1);}catch{}
+  }
+  async sortBy(key:string) {
+    const sort=this.sheet().sort;
+    try{await this.persistSheet({...this.sheet(),sort:{key,descending:sort?.key===key?!sort.descending:false}});this.page.set(1);}catch{}
+  }
+  toggleSelection(id:string,checked:boolean) {
+    this.selected.update(ids=>checked?[...new Set([...ids,id])]:ids.filter(item=>item!==id));
+  }
+  selectPage(checked:boolean) {
+    const pageIds=this.rows().filter(row=>row.previous).map(row=>row.id);
+    this.selected.update(ids=>checked?[...new Set([...ids,...pageIds])]:ids.filter(id=>!pageIds.includes(id)));
+  }
+  asDraft(row:Entry):SheetDraft {
+    return this.changes().find(item=>item.id===row.id)??{id:row.id,scope:this.scope(),previous:row,values:row.values};
+  }
+  add(values=this.newValues()) {
+    const id=crypto.randomUUID();
+    this.draftItems.update(drafts=>[{id,scope:this.scope(),values},...drafts]);
+    requestAnimationFrame(()=>this.draftGrid()?.nativeElement.querySelector<HTMLElement>('[data-row="'+id+'"] [data-column="name"]')?.focus());
+  }
+  duplicate(row:SheetDraft) {
+    const values=Object.fromEntries(Object.entries(row.values).filter(([key])=>!key.startsWith('sheetDefault_')));
+    this.add({...values,name:enumValue(values['name'])+' (copy)'});
+  }
+  updateDraft(row:SheetDraft) {
+    this.draftItems.update(drafts=>drafts.some(item=>item.id===row.id)?drafts.map(item=>item.id===row.id?row:item):[...drafts,row]);
+  }
+  change(row:SheetDraft,key:string,raw:Value) {
+    const column=this.allColumns().find(item=>item.key===key);
+    if(!column)return;
+    let value=raw;
+    if(!hasValue(raw))value=null;
+    else if(['number','currency','percentage'].includes(column.kind))value=typeof raw==='string'?Number(raw):raw;
+    const values={...row.values,[key]:value};
+    delete values[defaultsKey(this.sheet().id,key)];
+    const matches=row.previous&&Object.keys({...values,...row.previous.values}).every(key=>(values[key]??null)===(row.previous?.values[key]??null));
+    if(matches)this.discard(row.id);
+    else this.updateDraft({...row,values,error:undefined});
+  }
+  discard(id:string) {this.draftItems.update(drafts=>drafts.filter(row=>row.id!==id));}
+  bulkEdit() {
+    const column=this.editableColumns().find(item=>item.key===this.bulkKey());
+    if(!column)return;
+    try {
+      const value=parseSheetValue(column,this.bulkValue());
+      this.previousDrafts.set(this.draftItems());
+      for(const entry of this.source().filter(row=>this.selected().includes(row.id)))this.change(this.asDraft(entry),column.key,value);
+      this.store.notify('Bulk changes are ready to review. Select Save changes to commit them.');
+    }catch(error){this.store.notify(error,true);}
+  }
+  undo() {
+    const previous=this.previousDrafts();
+    if(previous)this.draftItems.set(previous);
+    this.previousDrafts.set(null);
+  }
+  paste(event:ClipboardEvent,row:SheetDraft,key:string) {
+    const text=event.clipboardData?.getData('text/plain');
+    if(!text||!/[\t\n]/.test(text.trimEnd()))return;
+    const columns=this.columns().filter(column=>column.kind!=='output');
+    const start=columns.findIndex(column=>column.key===key);
+    const visible=this.rows(), offset=visible.findIndex(item=>item.id===row.id);
+    try {
+      const patches=text.trimEnd().split(/\r?\n/).map(line=>line.split('\t').slice(0,columns.length-start).map((value,index)=>
+        [columns[start+index].key,parseSheetValue(columns[start+index],value)] as const));
+      event.preventDefault();
+      this.previousDrafts.set(this.draftItems());
+      patches.forEach((patch,index)=>{
+        const prior=visible[offset+index];
+        const values={...(prior?.values??this.newValues()),...Object.fromEntries(patch)};
+        patch.forEach(([field])=>delete values[defaultsKey(this.sheet().id,field)]);
+        this.updateDraft({id:prior?.id??crypto.randomUUID(),scope:this.scope(),previous:prior?.previous,values});
+      });
+    } catch(error){event.preventDefault();this.store.notify(error,true);}
+  }
+  validate(values:Values) {
+    for(const column of this.editableColumns()){
+      if(column.required&&!hasValue(values[column.key]))throw new Error('Enter '+column.label+'.');
+      if(hasValue(values[column.key]))values[column.key]=parseSheetValue(column,values[column.key]);
+    }
+    if(values['platform']==='eBay'&&this.collection()==='products'&&enumValue(values['name']).length>this.store.prefs().titleLimit)
+      throw new Error('The product name exceeds the configured eBay title limit.');
+    this.store.validate(this.collection(),values);
   }
   async save(rows:SheetDraft[]) {
     if(this.saving()||!rows.length)return;
     this.saving.set(true);
     let saved=0;
     try {
-      for(const row of rows) {
+      for(const row of rows){
         if(row.scope!==this.scope())break;
         try {
-          this.validateProduct(row.values,row.previous);
-          await this.store.save('products',row.values,row.previous);
-          this.discard(row.id,row.scope);
-          saved++;
+          const values={...row.values};
+          this.validate(values);
+          await this.store.save(this.collection(),values,row.previous);
+          this.discard(row.id);saved++;
         } catch(error) {
-          const message=error && typeof error==='object' && 'message' in error?String(error.message):String(error);
-          this.drafts.update(drafts=>drafts.map(draft=>draft.id===row.id&&draft.scope===row.scope?{...draft,error:message}:draft));
-          this.store.notify(message,true);
+          this.updateDraft({...row,error:errorText(error)});
+          this.store.notify(error,true);
         }
       }
-      if(saved===rows.length)this.store.notify(saved===1?'Product saved.':saved+' products saved.');
-    } finally {
-      this.saving.set(false);
-    }
+      if(saved){this.previousDrafts.set(null);if(saved===rows.length)this.store.notify(saved===1?'Product saved.':saved+' records saved.');}
+    } finally {this.saving.set(false);}
   }
+
   async loadWorkbook(event:Event) {
-    const input=event.target as HTMLInputElement;
-    const file=input.files?.[0];
+    const input=event.target as HTMLInputElement, file=input.files?.[0];
     input.value='';
     if(!file||this.spreadsheetBusy())return;
-    this.preview.set(null);
-    const scope=this.scope();
+    this.rawImport.set(null);
     this.spreadsheetBusy.set(true);
+    const scope=this.scope();
     try {
-      if(!/\.xlsx$/i.test(file.name))throw new Error('Choose an Excel .xlsx workbook.');
-      const table=await parseTable(file);
-      const headers=table.headers.map(normalizeHeader);
-      const mapping=Object.fromEntries(editableColumns.map(column=>{
-        const matches=headers.flatMap((header,index)=>[normalizeHeader(column.label),normalizeHeader(column.key)].includes(header)?[index]:[]);
-        if(matches.length>1)throw new Error('The workbook contains more than one '+column.label+' column.');
-        return [column.key,matches[0]??-1];
-      }));
-      if(mapping['name']<0)throw new Error('Include a Product name column. Use the sample or exported workbook as your template.');
-      const preferences=this.store.prefs();
-      const errors:string[]=[];
-      const rows=table.rows.flatMap((row,index)=>{
-        if(row.every(value=>!value))return [];
-        try {
-          const values=mappedValues(row,mapping);
-          if(Object.values(values).every(value=>!value))return [];
-          values['name']=enumValue(values['name']).trim();
-          values['currency']=enumValue(values['currency'],preferences.currency).toUpperCase();
-          values['status']='Draft';
-          values['market']=preferences.market;
-          values['platform']=preferences.platform;
-          for(const key of ['marketRate','adRate']) values[key]=enumValue(values[key]).replace(/%$/,'').trim();
-          this.validateProduct(values);
-          this.store.validate('products',values);
-          return [createEntry('products',values)];
-        } catch(error) {
-          errors.push('Row '+(index+2)+' · '+errorText(error));
-          return [];
-        }
-      });
-      if(!rows.length&&!errors.length)throw new Error('Add at least one product row before importing.');
-      this.preview.set({name:file.name,rows,errors,scope});
-    } catch(error) {this.store.notify(error,true);}
-    finally {this.spreadsheetBusy.set(false);}
+      const tabs=await readHuntingWorkbook(file);
+      if(scope!==this.scope())return;
+      this.rawImport.set({name:file.name,tabs,tab:0,header:0,mapping:[],scope});
+      const best=tabs.map(tab=>this.bestHeading(tab).score);
+      this.selectImportTab(best.indexOf(best.reduce((max,score)=>Math.max(max,score),-1)));
+    }catch(error){this.store.notify(error,true);}
+    finally{this.spreadsheetBusy.set(false);}
+  }
+  private bestHeading(tab:IncomingTab){
+    const columns=this.editableColumns();
+    let header=0,score=-1;
+    tab.rows.slice(0,20).forEach((cells,index)=>{
+      const targets=cells.map(cell=>suggestColumn(enumValue(cell.value),columns,new Set()));
+      const points=new Set(targets.filter(Boolean)).size+(targets.includes('name')?10:0);
+      if(points>score){header=index;score=points;}
+    });
+    return {header,score};
+  }
+  selectImportTab(tab:number) {
+    const state=this.activeImport();
+    if(!state?.tabs[tab])return;
+    const {header}=this.bestHeading(state.tabs[tab]);
+    this.rawImport.set({...state,tab});
+    this.setHeader(header);
+  }
+  setHeader(header:number) {
+    const state=this.activeImport();
+    if(!state||!Number.isInteger(header)||header<0||header>=state.tabs[state.tab].rows.length)return;
+    const used=new Set<string>();
+    const headerCells=state.tabs[state.tab].rows[header];
+    const mapping=headerCells.map(cell=>{
+      const key=suggestColumn(enumValue(cell.value),this.editableColumns(),used);
+      if(['importedProfit','importedRoi'].includes(key)&&normalizeHeader(enumValue(cell.value))!==normalizeHeader(this.mappingLabel(key))&&
+        headerCells.some(candidate=>normalizeHeader(enumValue(candidate.value))===normalizeHeader(this.mappingLabel(key))))return '';
+      if(key)used.add(key);
+      return key;
+    });
+    this.rawImport.set({...state,header,mapping});
+    this.fixes.set({});this.feeUnit.set('');
+  }
+  mapImport(index:number,key:string) {
+    this.rawImport.update(state=>state&&{...state,mapping:state.mapping.map((old,i)=>i===index?key:old===key?'':old)});
+  }
+  async customFromImport(index:number) {
+    const label=enumValue(this.headers()[index]?.value);
+    if(!label)return;
+    this.editing.set(structuredClone(this.sheet()));
+    const column=this.addCustom(label,'text');
+    try {
+      await this.persistSheet(this.editing()!);
+      if(column)this.mapImport(index,column.key);
+    }catch{}
+    this.editing.set(null);
+  }
+  fixCell(line:number,key:string,value:Value) {
+    this.fixes.update(fixes=>({...fixes,[line+':'+key]:value}));
+  }
+  async saveMapping() {
+    const state=this.activeImport(),name=this.mappingName().trim();
+    if(!state||!name)return;
+    const columns=Object.fromEntries(this.headers().flatMap((cell,index)=>{
+      const header=normalizeHeader(enumValue(cell.value));
+      return header?[[header,state.mapping[index]??'']]:[];
+    }));
+    await this.store.settings(current=>({huntingMappings:[...current.huntingMappings.filter(item=>item.name!==name),{name,columns,feeUnit:this.feeUnit()}]}))
+      .then(()=>this.store.notify('Import mapping saved.')).catch(error=>this.store.notify(error,true));
+  }
+  useMapping(name:string) {
+    const template=this.store.prefs().huntingMappings.find(item=>item.name===name);
+    if(!template)return;
+    const mapping=this.headers().map(cell=>template.columns[normalizeHeader(enumValue(cell.value))]??'');
+    const allowed=new Set([...this.editableColumns().map(column=>column.key),'ambiguousFee','']);
+    this.rawImport.update(state=>state&&{...state,mapping:mapping.map(key=>allowed.has(key)?key:'')});
+    this.feeUnit.set(template.feeUnit);
+  }
+  downloadErrors() {
+    download('tradelens-import-errors.csv',toCsv(['Row','Name','Error'],this.importPreview().errors.map(row=>[row.line,row.name,row.message])),'text/csv;charset=utf-8');
   }
   async importWorkbook() {
-    const preview=this.activePreview();
-    if(!preview||preview.errors.length||!preview.rows.length||this.spreadsheetBusy()||this.saving())return;
+    const preview=this.importPreview();
+    if(!this.activeImport()||!preview.valid.length||this.spreadsheetBusy()||this.saving())return;
     this.spreadsheetBusy.set(true);
     try {
-      const saved=await this.store.importSpreadsheet(preview.rows,productSheetKey);
-      this.store.notify(saved+' imported, '+(preview.rows.length-saved)+' duplicates skipped.');
-      this.preview.set(null);
-    } catch(error) {this.store.notify(error,true);}
-    finally {this.spreadsheetBusy.set(false);}
+      const columns=this.editableColumns().filter(column=>!['market','platform','status','importedProfit','importedRoi'].includes(column.key));
+      const collection=this.collection();
+      const key=(row:Entry)=>row.collection===collection?JSON.stringify([row.values['platform']??this.newValues(false)['platform'],row.values['market']??this.newValues(false)['market'],...columns.map(column=>{
+        const value=row.values[column.key];
+        return hasValue(value)?typeof value==='string'?value.trim():value:null;
+      })]):row.id;
+      const saved=await this.store.importSpreadsheet(preview.valid,key);
+      this.store.notify((saved?saved+' imported, ':'No records added. ')+(preview.valid.length-saved)+' duplicates skipped.'+(preview.errors.length?' '+preview.errors.length+' invalid rows skipped.':''));
+      this.rawImport.set(null);
+    }catch(error){this.store.notify(error,true);}
+    finally{this.spreadsheetBusy.set(false);}
   }
-  async exportWorkbook() {
-    if(this.spreadsheetBusy()||!this.exportCount())return;
+  metric(column:SheetColumn,values:Values,result:ReturnType<typeof profit>):number|null {
+    if(column.formula){
+      const a=number(values[column.formula.left]),b=number(values[column.formula.right]);
+      if(a===null||b===null)return null;
+      switch(column.formula.operator){
+        case '+':return a+b;case '-':return a-b;case '*':return a*b;case '/':return b===0?null:a/b;
+      }
+    }
+    if(!result)return null;
+    switch(column.key){
+      case 'marketplaceFee':return result.marketplaceFeePerUnit;
+      case 'advertisingTotal':return result.advertisingPerUnit;
+      case 'landed':return result.landedPerUnit;
+      case 'totalCost':return result.expensesPerUnit;
+      case 'unit':return result.unit;
+      case 'margin':return result.margin;
+      case 'roi':return result.roi;
+      case 'breakEven':return result.breakEven;
+      default:return null;
+    }
+  }
+  displayMetric(column:SheetColumn,values:Values,result:ReturnType<typeof profit>,currency:string) {
+    const value=this.metric(column,values,result);
+    if(value===null)return '—';
+    if(['roi','margin'].includes(column.key))return value.toFixed(2)+'%';
+    return column.formula?value.toLocaleString(undefined,{maximumFractionDigits:4}):amount(value,currency);
+  }
+  async exportWorkbook(blank=false) {
+    if(this.spreadsheetBusy())return;
+    const source=blank?[]:this.exportScope()==='selected'?this.source().filter(row=>this.selected().includes(row.id)):
+      this.exportScope()==='all'?this.source():this.filtered();
+    if(!blank&&!source.length)return;
+    const columns=this.exportFields()==='all'&&!blank?this.allColumns():this.columns();
     this.spreadsheetBusy.set(true);
     try {
-      const data=this.filtered().map(({values})=>{
+      const data=source.map(({values})=>{
         const result=profit({...values,quantity:1});
-        return columns.map(column=>{
-          switch(column.key){
-            case 'marketplaceFee':return result?.marketplaceFeePerUnit;
-            case 'unit':return result?.unit;
-            case 'roi':return result?.roi;
-            default:return spreadsheetValue(values,column.key);
-          }
-        });
+        return columns.map(column=>column.kind==='output'?this.metric(column,values,result):values[column.key]??null);
       });
-      await excel('tradelens-hunting-sheet',columns.map(column=>column.label),data);
-    } catch(error) {this.store.notify(error,true);}
-    finally {this.spreadsheetBusy.set(false);}
+      await exportHuntingFile(blank?'xlsx':this.exportFormat(),blank?'tradelens-hunting-template':'tradelens-hunting-sheet',columns,data,source);
+    }catch(error){this.store.notify(error,true);}
+    finally{this.spreadsheetBusy.set(false);}
   }
-  private validateProduct(values:Values,previous?:Entry) {
-    if(!currencies.includes(String(values['currency']??''))&&values['currency']!==previous?.values['currency'])
-      throw new Error('Choose a supported currency.');
-    if(values['platform']==='eBay'&&enumValue(values['name']).length>this.store.prefs().titleLimit)
-      throw new Error('The product name exceeds the configured eBay title limit.');
-  }
-  money(value:number|null|undefined,currency:string) {
-    return value==null?'—':amount(value,currency);
+  async copyLink(url:string) {
+    try{await navigator.clipboard.writeText(url);this.store.notify('Link copied.');}catch(error){this.store.notify(error,true);}
   }
   keyboard(event:KeyboardEvent,row:SheetDraft,column:string) {
     if(event.key!=='Enter'||event.isComposing)return;
-    if(event.ctrlKey||event.metaKey) {
+    if(event.ctrlKey||event.metaKey){
       event.preventDefault();
       const draft=this.changes().find(item=>item.id===row.id);
       if(draft)void this.save([draft]);
-    } else if(event.target instanceof HTMLInputElement) {
-      const cell=event.target.closest('tr');
-      const neighbor=event.shiftKey?cell?.previousElementSibling:cell?.nextElementSibling;
+    }else if(event.target instanceof HTMLInputElement){
+      let neighbor=event.target.closest('tr');
+      do {neighbor=(event.shiftKey?neighbor?.previousElementSibling:neighbor?.nextElementSibling) as HTMLTableRowElement|null;}while(neighbor&&!neighbor.hasAttribute('data-row'));
       const control=neighbor?.querySelector<HTMLElement>('[data-column="'+column+'"]');
-      if(control) {
-        event.preventDefault();
-        control.focus();
-      }
+      if(control){event.preventDefault();control.focus();}
     }
   }
-  canLeave() {
-    return !this.saving()&&(!this.drafts().length||confirm('Leave the Hunting Sheet and discard unsaved changes?'));
-  }
+  canLeave(){return !this.saving()&&(!this.draftItems().length||confirm('Leave the Hunting Sheet and discard unsaved changes?'));}
   @HostListener('window:beforeunload',['$event'])
-  beforeUnload(event:BeforeUnloadEvent) {
-    if(this.drafts().length||this.saving())event.preventDefault();
-  }
+  beforeUnload(event:BeforeUnloadEvent){if(this.draftItems().length||this.saving())event.preventDefault();}
 }

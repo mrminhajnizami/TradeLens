@@ -115,3 +115,18 @@
 
 .hunting-import { display: grid; gap: 9px; border-block: 1px solid var(--border); }
 .hunting-import .form-error { padding-inline-start: 26px; }
+.hunting-settings { display: grid; gap: 10px; border-block: 1px solid var(--border); }
+.hunting-settings > .button { justify-self: start; }
+.hunting-column-list { max-block-size: 26rem; overflow: auto; display: grid; gap: 8px; }
+.hunting-column-config { padding-block: 4px; border-block-end: 1px solid var(--border); }
+.hunting-width { inline-size: 85px; }
+.hunting-table { min-inline-size: 0; }
+.hunting-table .column-sort { white-space: normal; text-align: start; }
+.hunting-url { min-block-size: 25px; font-size: 11px; }
+.hunting-url a { color: var(--accent); }
+@media (min-width: 761px) {
+  .hunting-table tr[data-row] > td:first-child, .hunting-table thead th:first-child { position: static; }
+  .hunting-table :is(th,td).hunting-pin { position: sticky; inset-inline-start: var(--pin-offset,0); z-index: 1; background: var(--surface); }
+  .hunting-table thead th.hunting-pin { z-index: 2; background: var(--control); }
+  .hunting-table tr.hunting-dirty td.hunting-pin { background: var(--accent-bg); }
+}

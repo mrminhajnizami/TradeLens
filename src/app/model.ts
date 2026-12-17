@@ -9,11 +9,11 @@ export interface Entry {
   demo?: boolean;
 }
 export const statuses = ['Draft', 'Researching', 'Needs more information', 'Shortlisted', 'Approved', 'Rejected', 'On hold', 'Listed', 'Archived'];
-export const markets = ['USA', 'UK', 'AUS', 'Germany', 'Spain', 'France', 'Italy', 'Canada', 'UAE', 'Pakistan'];
+export const markets = ['USA', 'UK', 'AUS', 'Germany', 'Spain', 'France', 'Italy', 'Canada', 'UAE', 'Pakistan', 'Poland'];
 export const platforms = ['eBay', 'Amazon', 'Etsy', 'Shopify', 'Walmart'];
-export const currencies = ['USD', 'GBP', 'AUD', 'EUR', 'CAD', 'AED', 'PKR'];
-export const flags: Record<string, string> = {USA:'🇺🇸', UK:'🇬🇧', AUS:'🇦🇺', Germany:'🇩🇪', Spain:'🇪🇸', France:'🇫🇷', Italy:'🇮🇹', Canada:'🇨🇦', UAE:'🇦🇪', Pakistan:'🇵🇰'};
-export const currencyFor: Record<string, string> = {USA:'USD', UK:'GBP', AUS:'AUD', Germany:'EUR', Spain:'EUR', France:'EUR', Italy:'EUR', Canada:'CAD', UAE:'AED', Pakistan:'PKR'};
+export const currencies = ['USD', 'GBP', 'AUD', 'EUR', 'CAD', 'AED', 'PKR', 'PLN'];
+export const flags: Record<string, string> = {USA:'🇺🇸', UK:'🇬🇧', AUS:'🇦🇺', Germany:'🇩🇪', Spain:'🇪🇸', France:'🇫🇷', Italy:'🇮🇹', Canada:'🇨🇦', UAE:'🇦🇪', Pakistan:'🇵🇰', Poland:'🇵🇱'};
+export const currencyFor: Record<string, string> = {USA:'USD', UK:'GBP', AUS:'AUD', Germany:'EUR', Spain:'EUR', France:'EUR', Italy:'EUR', Canada:'CAD', UAE:'AED', Pakistan:'PKR', Poland:'PLN'};
 export const workspaceGroups = [
   {name: 'Product Intelligence', links: [
     ['products','Product Database','layers'],['hunting-sheet','Hunting Sheet','list'],['research','Product Research','search'],['product-comparison','Product Comparison','arrow-right-left'],

@@ -1,0 +1,118 @@
+import { currencies, markets, platforms, statuses, type Value, type Values } from './model';
+
+export type SheetKind='text'|'number'|'currency'|'percentage'|'url'|'date'|'dropdown'|'checkbox'|'notes'|'output';
+export interface SheetColumn {
+  key:string; label:string; kind:SheetKind;
+  options?:readonly string[]; hidden?:boolean; required?:boolean; pinned?:boolean; width?:number;
+  formula?:{left:string; operator:'+'|'-'|'*'|'/'; right:string};
+}
+export interface HuntingConfig {
+  id:string; name:string; template:string; defaults:Values; columns:SheetColumn[]; archived?:boolean;
+  filter?:{key:string; value:string}; sort?:{key:string; descending:boolean};
+}
+export interface SheetImportMapping {name:string; columns:Record<string,string>; feeUnit:'amount'|'percent'|'';}
+export interface SheetPreset {id:string; name:string; values:Values; source:string; verified:string;}
+export const customKinds:SheetKind[]=['text','number','currency','percentage','url','date','dropdown','checkbox','notes','output'];
+export function currencyIn(text:string) {
+  return text.match(/\b(USD|GBP|AUD|EUR|CAD|AED|PKR|PLN)\b/i)?.[1].toUpperCase()??
+    (text.includes('£')?'GBP':text.includes('€')?'EUR':text.includes('US$')?'USD':text.includes('AU$')?'AUD':text.includes('CA$')?'CAD':text.includes('₨')?'PKR':null);
+}
+const field=(key:string,label:string,kind:SheetKind='text',options?:readonly string[]):SheetColumn=>({key,label,kind,options});
+export const productColumns=[
+  {...field('name','Product name'),required:true,pinned:true},field('supplierUrl','Source link','url'),field('url','eBay / listing link','url'),
+  field('cost','Source price','currency'),field('price','Sale price','currency'),field('currency','Currency','dropdown',currencies),
+  field('marketRate','Marketplace fee (%)','percentage'),field('marketplaceFee','Marketplace fee / unit','output'),
+  field('unit','Profit / unit','output'),field('roi','ROI (%)','output'),field('adRate','Ad rate (%)','percentage'),field('notes','Notes','notes'),
+  field('marketplaceAmount','Marketplace fee amount override','currency'),field('shipping','Shipping','currency'),
+  field('tax','Taxes','currency'),field('taxRate','Tax rate (%)','percentage'),field('fixedFee','Fixed marketplace fee','currency'),
+  field('internationalRate','International fee (%)','percentage'),field('paymentRate','Payment processing fee (%)','percentage'),
+  field('paymentFixed','Payment fixed fee','currency'),field('adCost','Fixed advertising','currency'),field('landed','Landed cost','output'),
+  field('advertisingTotal','Advertising cost / unit','output'),field('totalCost','Expenses / unit','output'),field('margin','Profit margin (%)','output'),
+  field('breakEven','Break-even price','output'),field('last30','Last 30-day sales','number'),field('lifetime','Lifetime sales','number'),
+  field('sellerFeedback','Seller feedback (%)','percentage'),field('supplierRating','Supplier rating (0–100)','number'),
+  field('supplierStock','Supplier stock','text'),field('delivery','Delivery time (days)','number'),field('status','Research status','dropdown',statuses),
+  field('verified','Research date','date'),field('platform','Marketplace','dropdown',platforms),field('market','Target country','dropdown',markets),
+  field('investmentBasis','ROI investment basis','dropdown',['All fixed costs','Landed cost']),field('model','Business model'),field('supplierPlatform','Supplier platform'),field('competitorUrl','Competitor store link','url'),
+  field('platformCost','Platform-related costs','currency'),field('acquisitionCost','Customer acquisition cost','currency'),
+  field('codFee','COD fee','currency'),field('rtoCost','RTO allowance','currency'),field('importedProfit','Imported profit','currency'),field('importedRoi','Imported ROI (%)','percentage'),
+];
+const supplierColumns=[{...field('name','Supplier name'),required:true,pinned:true},field('url','Supplier website','url'),field('platform','Supplier platform'),
+  field('country','Country'),field('cost','Quoted unit cost','currency'),field('currency','Currency','dropdown',currencies),field('shipping','Shipping','currency'),
+  field('rating','Supplier rating (0–100)','number'),field('stock','Stock availability'),field('delivery','Delivery time (days)','number'),field('notes','Notes','notes')];
+const competitorColumns=[{...field('name','Competitor name'),required:true,pinned:true},field('sellerUrl','Competitor store link','url'),field('url','Listing URL','url'),
+  field('platform','Marketplace','dropdown',platforms),field('market','Target country','dropdown',markets),field('currency','Currency','dropdown',currencies),
+  field('price','Sale price','currency'),field('sales','Recent sales','number'),field('feedback','Seller feedback (%)','percentage'),field('date','Research date','date'),field('notes','Notes','notes')];
+const ebay = productColumns.slice(0,12).map(column=>column.key);
+const shopify=['name','supplierUrl','competitorUrl','url','currency','cost','price','shipping','paymentRate','platformCost','adCost','acquisitionCost','unit','roi','margin','notes'];
+export const sheetTemplates=[
+  {id:'ebay',name:'eBay Product Hunting',collection:'products',visible:ebay,platform:'eBay',filter:{key:'platform',value:'eBay'}},
+  {id:'shopify',name:'Shopify Product Hunting',collection:'products',visible:shopify,platform:'Shopify',filter:{key:'platform',value:'Shopify'}},
+  {id:'amazon',name:'Amazon Product Research',collection:'products',visible:['name','supplierUrl','url','currency','cost','price','marketRate','unit','roi','last30','notes'],platform:'Amazon',filter:{key:'platform',value:'Amazon'}},
+  {id:'generic',name:'Generic E-commerce Research',collection:'products',visible:ebay.filter(key=>key!=='marketplaceFee')},
+  {id:'suppliers',name:'Supplier Research',collection:'suppliers',visible:supplierColumns.map(column=>column.key)},
+  {id:'costing',name:'Product Costing',collection:'products',visible:['name','currency','cost','price','landed','shipping','marketplaceFee','advertisingTotal','totalCost','unit','margin','roi','breakEven']},
+  {id:'competitors',name:'Competitor Research',collection:'competitors',visible:competitorColumns.map(column=>column.key)},
+  {id:'approved',name:'Approved Products',collection:'products',visible:ebay,filter:{key:'status',value:'Approved'}},
+  {id:'rejected',name:'Rejected Products',collection:'products',visible:ebay,filter:{key:'status',value:'Rejected'}},
+  {id:'blank',name:'Blank Custom Sheet',collection:'products',visible:['name']},
+];
+export function sheetTemplate(id:string) {
+  return sheetTemplates.find(template=>template.id===id)??sheetTemplates[0];
+}
+export function templateColumns(id:string):SheetColumn[] {
+  const template=sheetTemplate(id);
+  const available=template.collection==='suppliers'?supplierColumns:template.collection==='competitors'?competitorColumns:productColumns;
+  const ordered=[...template.visible,...available.map(column=>column.key).filter(key=>!template.visible.includes(key))];
+  return ordered.map(key=>{
+    const column=available.find(item=>item.key===key)!;
+    const label=key==='url'&&template.collection==='products'&&id!=='ebay'
+      ? id==='shopify'?'Shopify product link':id==='amazon'?'Amazon product link':'Marketplace link'
+      : column.label;
+    return {...column,label,hidden:!template.visible.includes(key)};
+  });
+}
+export function makeSheet(templateId:string,id:string,name:string):HuntingConfig {
+  const template=sheetTemplate(templateId);
+  return {id,name,template:template.id,columns:templateColumns(template.id),defaults:{
+    ...(template.platform?{platform:template.platform}:{}),
+    ...(template.filter?.key==='status'?{status:template.filter.value}:{}),
+  }};
+}
+export const examplePreset:SheetPreset={id:'example-ebay-usa',name:'eBay USA (example)',source:'Illustrative assumptions supplied for this workspace. Verify for your category.',verified:'',
+  values:{platform:'eBay',market:'USA',currency:'USD',marketRate:13.6,adRate:12,fixedFee:0.4}};
+export const defaultHuntingSheet=makeSheet('ebay','main','eBay Product Hunting');
+export function externalUrl(value:Value|undefined) {
+  try {
+    const url=new URL(String(value??''));
+    return ['http:','https:'].includes(url.protocol)?url.href:null;
+  } catch {return null;}
+}
+
+export function parseSheetValue(column:SheetColumn,raw:Value):Value {
+  if(raw===null||typeof raw==='string'&&!raw.trim())return null;
+  const text=String(raw).trim();
+  if(column.kind==='checkbox'){
+    if(['true','yes','1','x'].includes(text.toLowerCase()))return true;
+    if(['false','no','0'].includes(text.toLowerCase()))return false;
+    throw new Error(column.label+' must be yes or no.');
+  }
+  if(column.kind==='url'&&!externalUrl(text))throw new Error(column.label+' must be an HTTP or HTTPS link.');
+  if(column.kind==='date'&&(!/^\d{4}-\d{2}-\d{2}$/.test(text)||new Date(text).toJSON()?.slice(0,10)!==text))
+    throw new Error(column.label+' must be a valid date (YYYY-MM-DD).');
+  if(column.kind==='dropdown'){
+    const option=column.options?.find(item=>item.toLowerCase()===text.toLowerCase());
+    if(!option)throw new Error('Choose a supported value for '+column.label+'.');
+    return option;
+  }
+  if(['number','currency','percentage'].includes(column.kind)){
+    let digits=text.replace(/(?:US\$|AU\$|CA\$|USD|GBP|EUR|AUD|CAD|AED|PKR|PLN|Rs\.?|[$£€¥₹₨])/gi,'').replace(/(?<=\d)\s+(?=\d)/g,'').replace(/%$/,'').trim();
+    const comma=digits.lastIndexOf(','), point=digits.lastIndexOf('.');
+    if(comma>point&&(point>=0||/^[-+]?\d+,\d{1,2}$/.test(digits)))digits=digits.replaceAll('.','').replace(',','.');
+    else digits=digits.replaceAll(',','');
+    const numeric=typeof raw==='number'?raw:digits?Number(digits):NaN;
+    if(!Number.isFinite(numeric)||(numeric<0&&!column.key.startsWith('custom_')&&!['importedProfit','importedRoi'].includes(column.key))||
+      column.kind==='percentage'&&column.key!=='importedRoi'&&(numeric<0||numeric>100))throw new Error('Enter a valid number for '+column.label+'.');
+    return numeric;
+  }
+  return text;
+}

@@ -102,6 +102,7 @@ test('hunting sheet edits the product database and calculates in each selected c
 test('hunting sheet imports its Excel sample and exports a duplicate-safe workbook',async({page})=>{
   const filename='tradelens-hunting-sheet-sample.xlsx';
   await page.goto('/hunting-sheet');
+  await page.getByRole('button',{name:'Export',exact:true}).click();
   await expect(page.getByRole('link',{name:'Download Excel sample'})).toHaveAttribute('href','samples/'+filename);
   const upload=page.getByLabel('Import Excel',{exact:true});
   await upload.setInputFiles(path.resolve('public/samples',filename));
@@ -114,7 +115,8 @@ test('hunting sheet imports its Excel sample and exports a duplicate-safe workbo
   await page.reload();
   await expect(page.getByLabel('Product name',{exact:true})).toHaveCount(3);
   await page.getByRole('searchbox',{name:'Find products'}).fill('Travel pouch');
-  const [file]=await Promise.all([page.waitForEvent('download'),page.getByRole('button',{name:'Export Excel'}).click()]);
+  await page.getByRole('button',{name:'Export',exact:true}).click();
+  const [file]=await Promise.all([page.waitForEvent('download'),page.getByRole('button',{name:'Download export'}).click()]);
   expect(file.suggestedFilename()).toBe('tradelens-hunting-sheet.xlsx');
   await upload.setInputFiles({
     name:file.suggestedFilename(),
@@ -123,7 +125,7 @@ test('hunting sheet imports its Excel sample and exports a duplicate-safe workbo
   });
   await expect(page.getByText(/1 valid row · 0 with errors/)).toBeVisible();
   await page.getByRole('button',{name:'Import products'}).click();
-  await expect(page.getByText('0 imported, 1 duplicates skipped.')).toBeVisible();
+  await expect(page.getByText('No records added. 1 duplicates skipped.')).toBeVisible();
   await page.getByRole('searchbox',{name:'Find products'}).fill('');
   await expect(page.getByLabel('Product name',{exact:true})).toHaveCount(3);
 });

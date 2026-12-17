@@ -1,3 +1,4 @@
+import type { HuntingConfig, SheetImportMapping, SheetPreset } from './sheet-config';
 import { Injectable, computed, signal } from '@angular/core';
 import { openDB, type DBSchema } from 'idb';
 import type { SupabaseClient } from '@supabase/supabase-js';
@@ -41,10 +42,11 @@ interface Preferences {
   score:Values; scoreVersion:number; scores:Record<number,Values>; columns:Record<string,string[]>;
   presets:Record<string,Record<string,string>>; read:string[]; recent:string[]; feePresets:FeePreset[];
   lastBackup:string; analysis:Record<string,Values>;
+  huntingSheets:HuntingConfig[]; huntingMappings:SheetImportMapping[]; huntingPresets:SheetPreset[]; huntingActive:string;
 }
 export const defaults: Preferences = {
   currency:'USD',market:'USA',platform:'eBay',targetMargin:20,priceAlert:10,titleLimit:80,
-  score:{},scoreVersion:1,scores:{1:{}},columns:{},presets:{},read:[],recent:[],feePresets:[],lastBackup:'',analysis:{},
+  score:{},scoreVersion:1,scores:{1:{}},columns:{},presets:{},read:[],recent:[],feePresets:[],lastBackup:'',analysis:{},huntingSheets:[],huntingMappings:[],huntingPresets:[],huntingActive:'main',
 };
 
 export interface WorkspaceBackup {
@@ -63,13 +65,21 @@ const isTheme = (value:unknown):value is Theme => value==='light'||value==='dark
 function backupPreferences(value:unknown):Preferences {
   if(!isObject(value)) throw new Error('Invalid backup settings.');
   const settings={...defaults,...Object.fromEntries(Object.entries(value).filter(([key])=>Object.hasOwn(defaults,key)))};
-  if(!['currency','market','platform','lastBackup'].every(key=>typeof settings[key as keyof Preferences]==='string') ||
+  if(!['currency','market','platform','lastBackup','huntingActive'].every(key=>typeof settings[key as keyof Preferences]==='string') ||
     !['targetMargin','priceAlert','titleLimit','scoreVersion'].every(key=>Number.isFinite(settings[key as keyof Preferences])) ||
     !mapOf(settings.score,primitive) || !mapOf(settings.scores,item=>mapOf(item,primitive)) ||
     !mapOf(settings.analysis,item=>mapOf(item,primitive)) || !mapOf(settings.columns,listOfStrings) || !mapOf(settings.presets,item=>mapOf(item,value=>typeof value==='string')) ||
     !listOfStrings(settings.read) || !listOfStrings(settings.recent) || !Array.isArray(settings.feePresets)) {
     throw new Error('Invalid backup settings.');
   }
+  if(!Array.isArray(settings.huntingSheets)||!settings.huntingSheets.every(sheet=>isObject(sheet)&&typeof sheet.id==='string'&&
+    typeof sheet.name==='string'&&typeof sheet.template==='string'&&mapOf(sheet.defaults,primitive)&&Array.isArray(sheet.columns)&&
+    sheet.columns.every(column=>isObject(column)&&typeof column.key==='string'&&typeof column.label==='string'&&typeof column.kind==='string'))||
+    !Array.isArray(settings.huntingMappings)||!settings.huntingMappings.every(mapping=>isObject(mapping)&&
+      typeof mapping.name==='string'&&mapOf(mapping.columns,value=>typeof value==='string')&&['','percent','amount'].includes(mapping.feeUnit))||
+    !Array.isArray(settings.huntingPresets)||!settings.huntingPresets.every(preset=>isObject(preset)&&typeof preset.id==='string'&&
+      typeof preset.name==='string'&&typeof preset.source==='string'&&typeof preset.verified==='string'&&mapOf(preset.values,primitive)))
+    throw new Error('Invalid hunting sheet settings in backup.');
   settings.feePresets.forEach(preset=>{
     if(!isObject(preset) || typeof preset.id!=='string' || typeof preset.name!=='string' || typeof preset.marketplace!=='string' || !['Total revenue','Item price'].includes(preset.feeBase)) throw new Error('Invalid backup fee preset.');
     validatePreset(preset);
@@ -188,6 +198,10 @@ export class Workspace {
       const current = previous ? this.visible().find(row => row.id === previous.id) : undefined;
       if (previous && current?.updated !== previous.updated) throw new Error('This record changed. Reopen it before saving.');
       const clean:Values = {...values,name:String(values['name'] ?? '').trim()};
+      if(current)for(const key of Object.keys(clean).filter(key=>key.startsWith('sheetDefault_'))){
+        const field=key.slice(key.indexOf('_',13)+1);
+        if(clean[key]===current.values[key] && clean[field]!==current.values[field])delete clean[key];
+      }
       this.validate(collection, clean);
       this.checkRelationships(collection,clean,new Map(this.visible().map(row=>[row.id,row.collection])));
       if ((collection === 'products' || collection === 'research') && clean['status'] === 'Approved') {

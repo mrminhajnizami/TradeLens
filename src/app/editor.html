@@ -44,6 +44,9 @@
               } @else {
                 <input class="control" [type]="field.kind || 'text'" [formControlName]="field.key" [attr.aria-label]="field.label" [attr.aria-required]="field.key==='name'?true:null">
               }
+              @if(field.kind==='url'){
+                @if(externalUrl(values()[field.key]);as link){<a [href]="link" [title]="link" target="_blank" rel="noopener noreferrer">{{field.key==='supplierUrl'?'Open Source':'Open link'}}</a>}
+              }
             </label>
             }
           }

@@ -151,6 +151,7 @@ test('imports XLSX with mapped columns',async({page})=>{
   await expect(page.getByRole('heading',{name:'Import preview'})).toBeVisible();
   const preview=page.locator('.import-panel');
   await preview.locator('label').filter({hasText:/^Name/}).locator('select').selectOption('0');
+  await preview.getByText('More fields',{exact:true}).click();
   await preview.locator('label').filter({hasText:/^Selling price/}).locator('select').selectOption('2');
   await page.getByRole('button',{name:'Validate and import'}).click();
   await expect(page.getByRole('link',{name:'XLSX research item',exact:true})).toBeVisible();

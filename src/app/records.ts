@@ -1,3 +1,6 @@
+import { NgTemplateOutlet } from '@angular/common';
+import { externalUrl } from './sheet-config';
+import { normalizeHeader } from './hunting-workbook';
 import { Component, computed, effect, inject, input, signal } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { FormsModule } from '@angular/forms';
@@ -25,7 +28,7 @@ const numericFilters:Record<string,[string,'min'|'max']> = {
   minScore:['score','min'],maxListings:['activeListings','max'],maxSellers:['sellers','max'],minFeedback:['feedback','min'],minWatchers:['watchers','min'],
   minSupplierRating:['supplierRating','min'],maxMoq:['moq','max'],minPriceStability:['priceStability','min'],
 };
-@Component({selector:'tl-records',imports:[FormsModule,RouterLink,LucideAngularModule,Plot],templateUrl:'./records.html'})
+@Component({selector:'tl-records',imports:[NgTemplateOutlet,FormsModule,RouterLink,LucideAngularModule,Plot],templateUrl:'./records.html'})
 export class Records {
   readonly collection = input.required<string>();
   readonly store = inject(Workspace);
@@ -50,6 +53,8 @@ export class Records {
   readonly presets = computed(()=>Object.keys(this.store.prefs().presets).filter(key=>key.startsWith(this.collection()+':')));
   readonly availableFilters = computed(()=>['products','research'].includes(this.collection()) ? filters :
     filters.filter(([key])=>['market','platform','category','status','client','tags'].includes(key) && this.fields().some(field=>field.key===key)));
+  readonly externalUrl=externalUrl;
+  isUrlField(key:string){return this.fields().some(field=>field.key===key&&field.kind==='url');}
   readonly fields = computed(()=>[...new Map(allFields(this.collection()).map(field=>[field.key,field])).values()]);
   readonly source = computed(()=>this.store.entries(this.collection()));
   readonly filtered = computed(()=>{
@@ -253,7 +258,7 @@ export class Records {
     if(!file)return;
     try {
       const table=await parseTable(file);
-      this.mapping.set(Object.fromEntries(this.fields().map(field=>[field.key,table.headers.findIndex(header=>[field.key.toLowerCase(),field.label.toLowerCase()].includes(header.toLowerCase()))])));
+      this.mapping.set(Object.fromEntries(this.fields().map(field=>[field.key,table.headers.findIndex(header=>[normalizeHeader(field.key),normalizeHeader(field.label),...(field.key==='name'?['productname','itemname','producttitle','suppliername','competitorname']:[])].includes(normalizeHeader(header)))])));
       this.fileName.set(file.name);
       this.table.set(table);this.importErrors.set([]);
     } catch(error){this.store.notify(error,true);}
@@ -263,6 +268,7 @@ export class Records {
   async importData() {
     const table=this.table();
     if(!table || this.importing())return;
+    if((this.mapping()['name']??-1)<0){this.importErrors.set(['Map the Name column to continue.']);return;}
     const errors:string[]=[];
     const rows=table.rows.flatMap((entry,index)=>{
       try {

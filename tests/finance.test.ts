@@ -37,3 +37,14 @@ test('inventory ledger rejects overselling and invalid reservation',()=>{
   assert.equal(inventoryBalance([{type:'Stock out',quantity:1}]),null);
   assert.equal(inventoryBalance([{type:'Stock in',quantity:3},{type:'Reserve',quantity:4}]),null);
 });
+
+test('imported fee and acquisition cost overrides avoid double-counting',()=>{
+  const result=profit({price:20,cost:8,shipping:2,tax:1,marketRate:10,fixedFee:1,marketplaceAmount:2.5,
+    adRate:15,adCost:1,acquisitionCost:4,taxRate:5,investmentBasis:'Landed cost'});
+  assert.ok(result);
+  assert.equal(result.marketplaceFeePerUnit,2.5);
+  assert.equal(result.advertisingPerUnit,4);
+  assert.equal(result.landedPerUnit,11);
+  assert.equal(result.unit,1.5);
+  assert.equal(result.invested,11);
+});

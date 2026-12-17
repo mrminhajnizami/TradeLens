@@ -16,8 +16,8 @@ export function profit(values: Values) {
   const sourcing = decimal(values['cost']);
   const quantity = decimal(values['quantity']) ?? new Decimal(1);
   if (!price || !sourcing || price.isNegative() || sourcing.isNegative() || !quantity.isInteger() || quantity.lte(0)) return null;
-  const expenseKeys=['shippingRevenue','marketRate','paymentRate','adRate','shipping','fixedFee','paymentFixed','adCost','packaging','tax','conversion','returns','otherCost','targetMargin'];
-  const percentKeys=['marketRate','paymentRate','adRate','targetMargin'];
+  const expenseKeys=['shippingRevenue','marketRate','paymentRate','adRate','shipping','fixedFee','paymentFixed','adCost','packaging','tax','conversion','returns','otherCost','targetMargin','marketplaceAmount','internationalRate','taxRate','platformCost','acquisitionCost','codFee','rtoCost'];
+  const percentKeys=['marketRate','paymentRate','adRate','targetMargin','internationalRate','taxRate'];
   const invalid=(key:string)=>{
     const raw=values[key];
     if(raw===undefined||raw===null||raw==='')return false;
@@ -27,16 +27,23 @@ export function profit(values: Values) {
   if(expenseKeys.some(invalid)||invalid('quantity'))return null;
   const get = (key: string) => decimal(values[key]) ?? new Decimal(0);
   const shippingRevenue = get('shippingRevenue');
-  const feeRate = get('marketRate').plus(get('paymentRate')).plus(get('adRate')).div(100);
-  const priceOnly = values['feeBase'] === 'Item price';
-  const otherCosts = ['shipping','fixedFee','paymentFixed','adCost','packaging','tax','conversion','returns','otherCost']
-    .reduce((sum, field) => sum.plus(get(field)), new Decimal(0));
-  const fixedCosts = sourcing.plus(otherCosts);
-  const investedCost = fixedCosts.times(quantity);
-  const revenue = price.plus(shippingRevenue).times(quantity);
-  const feeBase=priceOnly ? price : price.plus(shippingRevenue);
+  const has=(key:string)=>decimal(values[key])!==null;
+  const marketplaceRate=has('marketplaceAmount')?new Decimal(0):get('marketRate');
+  const marketplaceFixed=has('marketplaceAmount')?get('marketplaceAmount'):get('fixedFee');
+  const advertisingRate=has('acquisitionCost')?new Decimal(0):get('adRate');
+  const advertisingFixed=has('acquisitionCost')?get('acquisitionCost'):get('adCost');
+  const feeRate=marketplaceRate.plus(get('paymentRate')).plus(advertisingRate)
+    .plus(get('internationalRate')).plus(get('taxRate')).div(100);
+  const priceOnly=values['feeBase']==='Item price';
+  const landed=sourcing.plus(get('shipping')).plus(get('tax'));
+  const otherCosts=['shipping','paymentFixed','packaging','tax','conversion','returns','otherCost','platformCost','codFee','rtoCost']
+    .reduce((sum,field)=>sum.plus(get(field)),marketplaceFixed.plus(advertisingFixed));
+  const fixedCosts=sourcing.plus(otherCosts);
+  const investedCost=(values['investmentBasis']==='Landed cost'?landed:fixedCosts).times(quantity);
+  const revenue=price.plus(shippingRevenue).times(quantity);
+  const feeBase=priceOnly?price:price.plus(shippingRevenue);
   const fees=feeBase.times(quantity).times(feeRate);
-  const totalCost = investedCost.plus(fees);
+  const totalCost = fixedCosts.times(quantity).plus(fees);
   const net = revenue.minus(totalCost);
   const shippingNet = priceOnly ? shippingRevenue : shippingRevenue.times(new Decimal(1).minus(feeRate));
   const target = get('targetMargin').div(100);
@@ -45,7 +52,9 @@ export function profit(values: Values) {
   return {
     revenue: revenue.toNumber(), totalCost: totalCost.toNumber(), invested: investedCost.toNumber(),
     net: net.toNumber(), unit: net.div(quantity).toNumber(),
-    marketplaceFeePerUnit:feeBase.times(get('marketRate')).div(100).plus(get('fixedFee')).toNumber(),
+    marketplaceFeePerUnit:feeBase.times(marketplaceRate).div(100).plus(marketplaceFixed).toNumber(),
+    advertisingPerUnit:feeBase.times(advertisingRate).div(100).plus(advertisingFixed).toNumber(),
+    landedPerUnit:landed.toNumber(), expensesPerUnit:totalCost.div(quantity).toNumber(),
     margin: revenue.isZero() ? null : net.div(revenue).times(100).toNumber(),
     roi: investedCost.isZero() ? null : net.div(investedCost).times(100).toNumber(),
     breakEven: breakEvenBase.lte(0) ? null : Decimal.max(0, fixedCosts.minus(shippingNet).div(breakEvenBase)).toDecimalPlaces(2, Decimal.ROUND_UP).toNumber(),

@@ -1,3 +1,4 @@
+import { externalUrl } from './sheet-config';
 import { Component, DestroyRef, HostListener, computed, effect, inject, input, signal } from '@angular/core';
 import { DatePipe } from '@angular/common';
 import { FormControl, FormRecord, ReactiveFormsModule } from '@angular/forms';
@@ -14,6 +15,7 @@ import { presetValues } from './fee-presets';
 export class Editor {
   readonly collection = input.required<string>();
   readonly id = input.required<string>();
+  readonly externalUrl=externalUrl;
   readonly store = inject(Workspace);
   private readonly router = inject(Router);
   private readonly route = inject(ActivatedRoute);

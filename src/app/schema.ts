@@ -29,6 +29,10 @@ export const financialFields = [
   p('adRate','Advertising (%)'), n('adCost','Fixed advertising'), n('packaging','Packaging'), n('tax','Taxes and duties'),
   n('conversion','Currency conversion costs'), n('returns','Return allowance'), n('otherCost','Other cost'),
   select('feeBase','Percentage fee base',['Total revenue','Item price']), p('targetMargin','Target margin (%)'),
+  n('marketplaceAmount','Marketplace total fee override per unit'),p('internationalRate','International fee (%)'),p('taxRate','Tax rate (%)'),
+  n('platformCost','Platform-related costs per unit'),n('acquisitionCost','Customer acquisition cost override per unit'),
+  n('codFee','Cash on delivery charge'),n('rtoCost','Return-to-origin allowance'),
+  select('investmentBasis','ROI investment basis',['All fixed costs','Landed cost']),
 ];
 export const riskCategories = ['Demand','Competition','Supplier','Delivery','Price volatility','Inventory','Product quality','Intellectual property','Counterfeit','Marketplace policy','Regulatory','Financial','Return','Currency'];
 export const researchSections = [
@@ -54,7 +58,7 @@ export const schemas: Record<string,Schema> = {
   products:schema('Product Database','product','Manage your product catalog and research records.',['name','market','price','cost','sales','status'],
     section('Quick Entry',name,market,price,cost,sales,url('url','Product link'),url('supplierUrl','Supplier link'),shipping,p('marketRate','Marketplace fee (%)'),
       i('delivery','Delivery days'),url('image','Product image URL'),notes,f('category','Category'),currency),
-    section('Product information',f('sku','SKU'),f('subcategory','Subcategory'),f('brand','Brand'),f('condition','Condition'),long('description','Description'),
+    section('Product information',f('sku','SKU'),f('subcategory','Subcategory'),f('brand','Brand'),f('condition','Condition'),url('competitorUrl','Competitor store link'),f('supplierPlatform','Supplier platform'),long('description','Description'),
       long('specifications','Specifications'),platform,f('model','Business model'),f('tags','Tags'),client,f('favorite','Favorite','check'),f('shortlist','Shortlisted','check')),
     ...researchSections),
   research:schema('Product Research','research record','Research the same product across different marketplaces.',['name','product','platform','market','sales','status'],

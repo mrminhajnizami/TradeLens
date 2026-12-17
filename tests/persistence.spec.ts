@@ -209,7 +209,9 @@ test('same origin keeps records when production assets change',async({browser})=
   test.skip(!previous,'Set TRADELENS_PREVIOUS_BUILD to a previous production browser directory.');
   const context=await browser.newContext({baseURL,serviceWorkers:'block'});
   const mime:Record<string,string>={'.html':'text/html','.js':'text/javascript','.css':'text/css','.json':'application/json'};
+  let usePrevious=true;
   const serve=async(route:import('@playwright/test').Route)=>{
+    if(!usePrevious){await route.continue();return;}
     const file=new URL(route.request().url()).pathname;
     const asset=extname(file)?file:'index.html';
     await route.fulfill({path:join(previous!,asset),contentType:mime[extname(asset)]});
@@ -218,7 +220,7 @@ test('same origin keeps records when production assets change',async({browser})=
     await context.route('**/*',serve);
     const page=await context.newPage();
     const id=await create(page,'products','Same origin update');
-    await context.unroute('**/*',serve);
+    usePrevious=false;
     await page.goto('/products/'+id);
     await expect(page.getByRole('heading',{name:'Same origin update'})).toBeVisible();
     await page.goto('/settings');

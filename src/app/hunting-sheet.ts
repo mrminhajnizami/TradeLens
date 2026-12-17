@@ -2,8 +2,9 @@ import { Component, ElementRef, HostListener, computed, inject, signal, viewChil
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
 import { LucideAngularModule } from 'lucide-angular';
+import { excel, mappedValues, parseTable } from './files';
 import { profit } from './finance';
-import { amount, currencies, enumValue, type Entry, type Value, type Values } from './model';
+import { amount, createEntry, currencies, enumValue, number, type Entry, type Value, type Values } from './model';
 import { Workspace } from './workspace';
 
 interface SheetDraft {
@@ -29,6 +30,22 @@ const columns = [
   {key:'notes', label:'Notes', kind:'notes', width:'wide'},
 ] as const;
 
+const editableColumns=columns.filter(column=>column.kind!=='output');
+const normalizeHeader=(value:string)=>value.toLowerCase().replace(/[^a-z0-9]/g,'');
+const spreadsheetValue=(values:Values,key:string)=>key==='currency'
+  ? enumValue(values[key]??null,'USD')
+  : values[key]??null;
+
+function productSheetKey(row:Entry) {
+  if(row.collection!=='products')return row.id;
+  return JSON.stringify(editableColumns.map(column=>{
+    const value=spreadsheetValue(row.values,column.key);
+    return column.kind==='number'?number(value):enumValue(value).trim();
+  }));
+}
+interface ImportPreview {name:string; rows:Entry[]; errors:string[]; scope:string;}
+const errorText=(error:unknown)=>error instanceof Error?error.message:String(error);
+
 @Component({selector:'tl-hunting-sheet',imports:[FormsModule,RouterLink,LucideAngularModule],templateUrl:'./hunting-sheet.html'})
 export class HuntingSheet {
   readonly store=inject(Workspace);
@@ -37,6 +54,10 @@ export class HuntingSheet {
   readonly query=signal('');
   readonly page=signal(1);
   readonly saving=signal(false);
+  readonly spreadsheetBusy=signal(false);
+  readonly preview=signal<ImportPreview|null>(null);
+  readonly activePreview=computed(()=>this.preview()?.scope===this.scope()?this.preview():null);
+  readonly exportCount=computed(()=>this.filtered().length);
   readonly draftGrid=viewChild<ElementRef<HTMLElement>>('draftGrid');
   private readonly drafts=signal<SheetDraft[]>([]);
   private readonly scope=computed(()=>JSON.stringify([this.store.mode(),this.store.demo(),this.store.identity()]));
@@ -93,10 +114,7 @@ export class HuntingSheet {
       for(const row of rows) {
         if(row.scope!==this.scope())break;
         try {
-          if(!currencies.includes(String(row.values['currency']??'')) && row.values['currency']!==row.previous?.values['currency'])
-            throw new Error('Choose a supported currency.');
-          if(row.values['platform']==='eBay' && enumValue(row.values['name']).length>this.store.prefs().titleLimit)
-            throw new Error('The product name exceeds the configured eBay title limit.');
+          this.validateProduct(row.values,row.previous);
           await this.store.save('products',row.values,row.previous);
           this.discard(row.id,row.scope);
           saved++;
@@ -110,6 +128,86 @@ export class HuntingSheet {
     } finally {
       this.saving.set(false);
     }
+  }
+  async loadWorkbook(event:Event) {
+    const input=event.target as HTMLInputElement;
+    const file=input.files?.[0];
+    input.value='';
+    if(!file||this.spreadsheetBusy())return;
+    this.preview.set(null);
+    const scope=this.scope();
+    this.spreadsheetBusy.set(true);
+    try {
+      if(!/\.xlsx$/i.test(file.name))throw new Error('Choose an Excel .xlsx workbook.');
+      const table=await parseTable(file);
+      const headers=table.headers.map(normalizeHeader);
+      const mapping=Object.fromEntries(editableColumns.map(column=>{
+        const matches=headers.flatMap((header,index)=>[normalizeHeader(column.label),normalizeHeader(column.key)].includes(header)?[index]:[]);
+        if(matches.length>1)throw new Error('The workbook contains more than one '+column.label+' column.');
+        return [column.key,matches[0]??-1];
+      }));
+      if(mapping['name']<0)throw new Error('Include a Product name column. Use the sample or exported workbook as your template.');
+      const preferences=this.store.prefs();
+      const errors:string[]=[];
+      const rows=table.rows.flatMap((row,index)=>{
+        if(row.every(value=>!value))return [];
+        try {
+          const values=mappedValues(row,mapping);
+          if(Object.values(values).every(value=>!value))return [];
+          values['name']=enumValue(values['name']).trim();
+          values['currency']=enumValue(values['currency'],preferences.currency).toUpperCase();
+          values['status']='Draft';
+          values['market']=preferences.market;
+          values['platform']=preferences.platform;
+          for(const key of ['marketRate','adRate']) values[key]=enumValue(values[key]).replace(/%$/,'').trim();
+          this.validateProduct(values);
+          this.store.validate('products',values);
+          return [createEntry('products',values)];
+        } catch(error) {
+          errors.push('Row '+(index+2)+' · '+errorText(error));
+          return [];
+        }
+      });
+      if(!rows.length&&!errors.length)throw new Error('Add at least one product row before importing.');
+      this.preview.set({name:file.name,rows,errors,scope});
+    } catch(error) {this.store.notify(error,true);}
+    finally {this.spreadsheetBusy.set(false);}
+  }
+  async importWorkbook() {
+    const preview=this.activePreview();
+    if(!preview||preview.errors.length||!preview.rows.length||this.spreadsheetBusy()||this.saving())return;
+    this.spreadsheetBusy.set(true);
+    try {
+      const saved=await this.store.importSpreadsheet(preview.rows,productSheetKey);
+      this.store.notify(saved+' imported, '+(preview.rows.length-saved)+' duplicates skipped.');
+      this.preview.set(null);
+    } catch(error) {this.store.notify(error,true);}
+    finally {this.spreadsheetBusy.set(false);}
+  }
+  async exportWorkbook() {
+    if(this.spreadsheetBusy()||!this.exportCount())return;
+    this.spreadsheetBusy.set(true);
+    try {
+      const data=this.filtered().map(({values})=>{
+        const result=profit({...values,quantity:1});
+        return columns.map(column=>{
+          switch(column.key){
+            case 'marketplaceFee':return result?.marketplaceFeePerUnit;
+            case 'unit':return result?.unit;
+            case 'roi':return result?.roi;
+            default:return spreadsheetValue(values,column.key);
+          }
+        });
+      });
+      await excel('tradelens-hunting-sheet',columns.map(column=>column.label),data);
+    } catch(error) {this.store.notify(error,true);}
+    finally {this.spreadsheetBusy.set(false);}
+  }
+  private validateProduct(values:Values,previous?:Entry) {
+    if(!currencies.includes(String(values['currency']??''))&&values['currency']!==previous?.values['currency'])
+      throw new Error('Choose a supported currency.');
+    if(values['platform']==='eBay'&&enumValue(values['name']).length>this.store.prefs().titleLimit)
+      throw new Error('The product name exceeds the configured eBay title limit.');
   }
   money(value:number|null|undefined,currency:string) {
     return value==null?'—':amount(value,currency);

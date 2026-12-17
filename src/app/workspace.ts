@@ -389,11 +389,11 @@ export class Workspace {
     return this.importEntries(backup.entries,{replace,files:backup.files,
       preferences:restoreSettings?backup.settings:undefined,theme:restoreSettings?backup.theme:undefined});
   }
-  importSpreadsheet(rows:Entry[]) {
-    return this.importEntries(rows,{spreadsheet:true});
+  importSpreadsheet(rows:Entry[],spreadsheetKey?:(row:Entry)=>string) {
+    return this.importEntries(rows,{spreadsheet:true,spreadsheetKey});
   }
-  private async importEntries(rows:Entry[],{replace=false,files=[],spreadsheet=false,migration=false,preferences,theme}:{
-    replace?:boolean; files?:StoredFile[]; spreadsheet?:boolean; migration?:boolean; preferences?:Preferences; theme?:Theme;
+  private async importEntries(rows:Entry[],{replace=false,files=[],spreadsheet=false,spreadsheetKey,migration=false,preferences,theme}:{
+    replace?:boolean; files?:StoredFile[]; spreadsheet?:boolean; spreadsheetKey?:(row:Entry)=>string; migration?:boolean; preferences?:Preferences; theme?:Theme;
   }={}) {
     return this.serial(async () => {
       const existing = this.visible();
@@ -401,7 +401,7 @@ export class Workspace {
       if(rows.some(row=>otherIds.has(row.id))) throw new Error('An imported ID belongs to a different local workspace.');
       const demo = this.demo() && this.mode() === 'local';
       if (demo && !spreadsheet) throw new Error('Exit demo mode before restoring a workspace backup.');
-      const signatureFor=(row:Entry)=>spreadsheet?this.spreadsheetSignature(row):migration?this.signature(row):row.id;
+      const signatureFor=(row:Entry)=>spreadsheet?(spreadsheetKey?.(row)??this.spreadsheetSignature(row)):migration?this.signature(row):row.id;
       const signatures = new Map(replace ? [] : existing.map(row => [signatureFor(row),row.id]));
       const ids = new Set(replace ? [] : existing.map(row => row.id));
       const replacements = new Map<string,string>();

@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 import path from 'node:path';
+import { readFile } from 'node:fs/promises';
 
 test('guide leads to sample workbooks and imports stay in the demo workspace',async({page})=>{
   await page.goto('/');
@@ -96,4 +97,33 @@ test('hunting sheet edits the product database and calculates in each selected c
   await expect(page.getByRole('heading',{name:'Hunting Sheet'})).toBeVisible();
   expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
   expect(await table.evaluate(element=>element.scrollWidth)).toBeGreaterThan(390);
+});
+
+test('hunting sheet imports its Excel sample and exports a duplicate-safe workbook',async({page})=>{
+  const filename='tradelens-hunting-sheet-sample.xlsx';
+  await page.goto('/hunting-sheet');
+  await expect(page.getByRole('link',{name:'Download Excel sample'})).toHaveAttribute('href','samples/'+filename);
+  const upload=page.getByLabel('Import Excel',{exact:true});
+  await upload.setInputFiles(path.resolve('public/samples',filename));
+  await expect(page.getByRole('heading',{name:'Excel import preview'})).toBeVisible();
+  await expect(page.getByText(/3 valid rows · 0 with errors/)).toBeVisible();
+  await page.getByRole('button',{name:'Import products'}).click();
+  await expect(page.getByText('3 imported, 0 duplicates skipped.')).toBeVisible();
+  await expect(page.getByText('£9.75',{exact:true})).toBeVisible();
+  await expect(page.getByText('325.00%',{exact:true})).toBeVisible();
+  await page.reload();
+  await expect(page.getByLabel('Product name',{exact:true})).toHaveCount(3);
+  await page.getByRole('searchbox',{name:'Find products'}).fill('Travel pouch');
+  const [file]=await Promise.all([page.waitForEvent('download'),page.getByRole('button',{name:'Export Excel'}).click()]);
+  expect(file.suggestedFilename()).toBe('tradelens-hunting-sheet.xlsx');
+  await upload.setInputFiles({
+    name:file.suggestedFilename(),
+    mimeType:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    buffer:await readFile((await file.path())!),
+  });
+  await expect(page.getByText(/1 valid row · 0 with errors/)).toBeVisible();
+  await page.getByRole('button',{name:'Import products'}).click();
+  await expect(page.getByText('0 imported, 1 duplicates skipped.')).toBeVisible();
+  await page.getByRole('searchbox',{name:'Find products'}).fill('');
+  await expect(page.getByLabel('Product name',{exact:true})).toHaveCount(3);
 });

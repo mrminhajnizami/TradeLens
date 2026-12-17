@@ -21,11 +21,37 @@
     <button class="button primary" type="button" (click)="save(changes())" [disabled]="!changes().length||saving()">
       {{saving()?'Saving…':'Save changes'}}
     </button>
+    <label class="button attach-button"><lucide-icon name="upload" size="16"></lucide-icon> Import Excel
+      <input class="sr-only" type="file" aria-label="Import Excel" accept=".xlsx" (change)="loadWorkbook($event)"
+        [disabled]="!store.ready()||spreadsheetBusy()||saving()">
+    </label>
+    <button class="button" type="button" (click)="exportWorkbook()" [disabled]="!exportCount()||spreadsheetBusy()||saving()">
+      <lucide-icon name="arrow-down-to-line" size="16"></lucide-icon> Export Excel
+    </button>
+    <a class="text-button" href="samples/tradelens-hunting-sheet-sample.xlsx" download>Download Excel sample</a>
     @if(changes().length){<span class="muted">{{changes().length}} unsaved {{changes().length===1?'row':'rows'}}</span>}
   </div>
   <p class="hunting-hint muted" id="hunting-help">
-    Edit a cell and press Tab to move across. Choose each row’s currency and enter both prices in that currency. Estimates include fees, ad rates, and any costs saved in Advanced Research.
+    Choose one currency per row. Enter rates as points (5 for 5%). Excel exports include saved rows matching your search.
   </p>
+  @if(activePreview();as workbook){
+    <section class="subpanel hunting-import" aria-labelledby="hunting-import-title">
+      <h2 id="hunting-import-title">Excel import preview</h2>
+      <p>{{workbook.name}} · {{workbook.rows.length}} valid {{workbook.rows.length===1?'row':'rows'}} · {{workbook.errors.length}} with errors</p>
+      @if(workbook.errors.length){
+        <ul class="form-error">@for(error of workbook.errors.slice(0,10);track $index){<li>{{error}}</li>}</ul>
+        @if(workbook.errors.length>10){<p class="muted">Showing the first 10 errors.</p>}
+      } @else {
+        <p class="muted">{{store.demo()?'Imports go into the demo workspace. ':''}}Matching products are skipped. Estimated fees, profit, and ROI are calculated from the imported inputs.</p>
+      }
+      <div class="inline-actions">
+        <button class="button primary" type="button" (click)="importWorkbook()" [disabled]="!workbook.rows.length||workbook.errors.length>0||spreadsheetBusy()||saving()">
+          {{spreadsheetBusy()?'Importing…':'Import products'}}
+        </button>
+        <button class="button" type="button" (click)="preview.set(null)" [disabled]="spreadsheetBusy()">Cancel import</button>
+      </div>
+    </section>
+  }
   <div class="hunting-scroll" #draftGrid tabindex="0" role="region" aria-label="Editable product table" aria-describedby="hunting-help">
     <table class="data-table hunting-table">
       <thead><tr>

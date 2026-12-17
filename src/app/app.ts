@@ -8,35 +8,7 @@ import { dateOnly, enumValue, number, workspaceGroups, type Entry } from './mode
 import { schemas } from './schema';
 import { profit } from './finance';
 import { priceMovements } from './price-history';
-import { importSamples } from './import-samples';
 
-const glossary:Record<string,string> = {
-  'Product hunting':'Exploring potential products to sell. Product research evaluates a specific idea with evidence.',
-  'Demand':'Observed interest or sales for an item over a specified period.',
-  'Competition':'The sellers and listings vying for the same customers.',
-  'Sell-through rate':'A metric whose denominator varies by data source. Sales divided by active listings is a demand-to-listing ratio in this workspace.',
-  'BSR':'Best Sellers Rank is a relative sales rank within an Amazon category.',
-  'Watchers':'Marketplace users tracking a listing where that metric is available.',
-  'MOQ':'Minimum order quantity required by a supplier.',
-  'Landed cost':'The total cost of acquiring and delivering an item to its intended destination.',
-  'Gross profit':'Revenue less the cost of goods sold.',
-  'Net profit':'Revenue less all applicable costs.',
-  'Profit margin':'Profit divided by revenue, expressed as a percent.',
-  'ROI':'Profit divided by invested costs, expressed as a percent.',
-  'CTR':'Clicks divided by impressions, expressed as a percent.',
-  'CPC':'Advertising spend divided by clicks.',
-  'CPA':'Advertising spend divided by attributed conversions.',
-  'ROAS':'Attributed revenue divided by advertising spend.',
-  'ACoS':'Advertising spend divided by attributed revenue, expressed as a percent.',
-  'AOV':'Average order value, or revenue divided by the number of orders.',
-  'Market concentration':'How much of observed sales comes from a limited number of sellers.',
-  'Arbitrage':'Buying an item in one market and reselling it in another for a potential profit.',
-  'Wholesale':'Buying stock from a business supplier, often in quantity.',
-  'Retail':'Selling goods to the end customer.',
-  'Manufacturer':'A business that produces goods.',
-  'Dropshipping':'Using a supplier to ship orders to customers after purchase, subject to marketplace sourcing rules.',
-  'Fulfillment':'The process of storing, packing, and delivering an order.',
-};
 interface Alert {id:string; row:Entry; label:string;}
 @Component({
   selector:'tl-root',imports:[RouterOutlet,RouterLink,RouterLinkActive,FormsModule,LucideAngularModule],
@@ -55,13 +27,10 @@ export class App {
   readonly welcome = signal(['/', '/dashboard', '/dashboard/'].includes(
     new URL(document.baseURI).pathname === '/' ? location.pathname : location.hash.slice(1).split('?')[0] || '/',
   ) && !matchMedia('(prefers-reduced-motion: reduce)').matches);
-  readonly guideTab = signal<'workflows'|'glossary'>('workflows');
-  readonly samples = importSamples;
   readonly dialog = viewChild<ElementRef<HTMLDialogElement>>('dialog');
-  readonly panel = signal<'search'|'help'|'notifications'>('search');
+  readonly panel = signal<'search'|'notifications'>('search');
   readonly query = signal('');
   readonly typed = signal('');
-  readonly glossary = computed(() => Object.entries(glossary).filter(item => item.join(' ').toLowerCase().includes(this.query().toLowerCase())));
   readonly results = computed(() => {
     const query = this.typed().trim().toLowerCase();
     const all = this.store.visible();
@@ -130,10 +99,9 @@ export class App {
     this.expanded.update(state => ({...state,[name]:!(state[name] ?? true)}));
   }
   groupOpen(name:string) {return this.expanded()[name] ?? true;}
-  open(panel:'search'|'help'|'notifications') {
+  open(panel:'search'|'notifications') {
     this.menu.set(null);
     this.panel.set(panel);
-    if (panel === 'help') this.guideTab.set('workflows');
     this.updateQuery('');
     this.typed.set('');
     const dialog = this.dialog()?.nativeElement;

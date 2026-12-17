@@ -34,7 +34,8 @@ export function profit(values: Values) {
   const fixedCosts = sourcing.plus(otherCosts);
   const investedCost = fixedCosts.times(quantity);
   const revenue = price.plus(shippingRevenue).times(quantity);
-  const fees = (priceOnly ? price.times(quantity) : revenue).times(feeRate);
+  const feeBase=priceOnly ? price : price.plus(shippingRevenue);
+  const fees=feeBase.times(quantity).times(feeRate);
   const totalCost = investedCost.plus(fees);
   const net = revenue.minus(totalCost);
   const shippingNet = priceOnly ? shippingRevenue : shippingRevenue.times(new Decimal(1).minus(feeRate));
@@ -44,6 +45,7 @@ export function profit(values: Values) {
   return {
     revenue: revenue.toNumber(), totalCost: totalCost.toNumber(), invested: investedCost.toNumber(),
     net: net.toNumber(), unit: net.div(quantity).toNumber(),
+    marketplaceFeePerUnit:feeBase.times(get('marketRate')).div(100).plus(get('fixedFee')).toNumber(),
     margin: revenue.isZero() ? null : net.div(revenue).times(100).toNumber(),
     roi: investedCost.isZero() ? null : net.div(investedCost).times(100).toNumber(),
     breakEven: breakEvenBase.lte(0) ? null : Decimal.max(0, fixedCosts.minus(shippingNet).div(breakEvenBase)).toDecimalPlaces(2, Decimal.ROUND_UP).toNumber(),

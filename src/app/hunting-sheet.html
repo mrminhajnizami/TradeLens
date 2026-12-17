@@ -1,0 +1,98 @@
+<div class="page-heading">
+  <div>
+    <h1>Hunting Sheet</h1>
+    <p>Enter product ideas and estimate what each sale could earn.</p>
+  </div>
+  <div class="inline-actions">
+    <a class="button" routerLink="/products">Product Database</a>
+    <a class="button" routerLink="/products/new">Quick Entry</a>
+  </div>
+</div>
+<section class="surface record-card hunting-sheet">
+  <div class="card-heading record-toolbar">
+    <label class="search-control">
+      <lucide-icon name="search" size="17"></lucide-icon>
+      <input class="control" type="search" aria-label="Find products" placeholder="Find products…" [ngModel]="query()"
+        (ngModelChange)="query.set($event);page.set(1)" [disabled]="saving()">
+    </label>
+    <button class="button" type="button" (click)="add()" [disabled]="!store.ready()||saving()">
+      <lucide-icon name="plus" size="17"></lucide-icon> Add row
+    </button>
+    <button class="button primary" type="button" (click)="save(changes())" [disabled]="!changes().length||saving()">
+      {{saving()?'Saving…':'Save changes'}}
+    </button>
+    @if(changes().length){<span class="muted">{{changes().length}} unsaved {{changes().length===1?'row':'rows'}}</span>}
+  </div>
+  <p class="hunting-hint muted" id="hunting-help">
+    Edit a cell and press Tab to move across. Choose each row’s currency and enter both prices in that currency. Estimates include fees, ad rates, and any costs saved in Advanced Research.
+  </p>
+  <div class="hunting-scroll" #draftGrid tabindex="0" role="region" aria-label="Editable product table" aria-describedby="hunting-help">
+    <table class="data-table hunting-table">
+      <thead><tr>
+        @for(column of columns;track column.key){<th scope="col" [class]="'hunting-'+column.width">{{column.label}}</th>}
+        <th scope="col" class="hunting-actions">Actions</th>
+      </tr></thead>
+      <tbody>
+        @for(row of rows();track row.id){
+          <tr [attr.data-row]="row.id" [class.hunting-dirty]="row.isDirty">
+            @for(column of columns;track column.key){
+              <td>
+                @switch(column.kind){
+                  @case('output'){
+                    @if(column.key==='roi'){
+                      <span class="sheet-metric" [class.error-text]="(row.result?.roi??0)<0">{{row.result?.roi==null?'—':row.result!.roi!.toFixed(2)+'%'}}</span>
+                    } @else {
+                      <span class="sheet-metric" [class.error-text]="(row.result?.[column.key==='unit'?'unit':'marketplaceFeePerUnit']??0)<0">{{money(row.result?.[column.key==='unit'?'unit':'marketplaceFeePerUnit'],row.currency)}}</span>
+                    }
+                  }
+                  @case('currency'){
+                    <select class="control sheet-input" [attr.aria-label]="column.label" [ngModel]="row.values[column.key]??''"
+                      (ngModelChange)="change(row,column.key,$event)" [disabled]="saving()">
+                      @if(!currencies.includes(row.currency)||!row.values[column.key]){<option [value]="row.values[column.key]??''">{{row.currency}}{{row.values[column.key]?'':' (default)'}}</option>}
+                      @for(currency of currencies;track currency){<option [value]="currency">{{currency}}</option>}
+                    </select>
+                  }
+                  @case('notes'){
+                    <textarea class="control sheet-input sheet-notes" rows="1" [attr.aria-label]="column.label" [attr.data-column]="column.key"
+                      [ngModel]="row.values[column.key]??''" (ngModelChange)="change(row,column.key,$event)"
+                      (keydown)="keyboard($event,row,column.key)" [disabled]="saving()"></textarea>
+                  }
+                  @default{
+                    <input class="control sheet-input" [type]="column.kind" [attr.aria-label]="column.label" [attr.data-column]="column.key"
+                      [attr.aria-required]="column.key==='name'?true:null"
+                      [attr.step]="column.kind==='number'?'any':null" [attr.min]="column.kind==='number'?0:null"
+                      [attr.max]="'max' in column?column.max:null"
+                      [ngModel]="row.values[column.key]??null" (ngModelChange)="change(row,column.key,$event)"
+                      (keydown)="keyboard($event,row,column.key)" [disabled]="saving()">
+                  }
+                }
+              </td>
+            }
+            <td>
+              <div class="inline-actions">
+                @if(row.isDirty){
+                  <button class="button compact" type="button" (click)="save([row])" [disabled]="saving()">Save row</button>
+                  <button class="icon-button" type="button" (click)="discard(row.id)" [disabled]="saving()" aria-label="Discard row changes" title="Discard row changes">
+                    <lucide-icon name="x" size="16"></lucide-icon>
+                  </button>
+                } @else {
+                  <a class="button compact" [routerLink]="['/products',row.id]">Open product</a>
+                }
+              </div>
+            </td>
+          </tr>
+          @if(row.error){<tr><td [attr.colspan]="columns.length+1"><p class="form-error" role="alert">{{row.error}}</p></td></tr>}
+        } @empty {
+          <tr><td [attr.colspan]="columns.length+1"><p class="hunting-empty muted">{{!store.ready()?'Loading products…':query()?'No matching products.':'Add a row to start your hunting sheet.'}}</p></td></tr>
+        }
+      </tbody>
+    </table>
+  </div>
+  @if(pages()>1){
+    <nav class="hunting-pages inline-actions" aria-label="Hunting Sheet pages">
+      <button class="button compact" type="button" (click)="page.set(currentPage()-1)" [disabled]="saving()||currentPage()===1">Previous</button>
+      <span class="muted">Page {{currentPage()}} of {{pages()}}</span>
+      <button class="button compact" type="button" (click)="page.set(currentPage()+1)" [disabled]="saving()||currentPage()===pages()">Next</button>
+    </nav>
+  }
+</section>

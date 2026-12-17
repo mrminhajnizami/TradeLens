@@ -1,9 +1,13 @@
 import { Routes } from '@angular/router';
+import type { HuntingSheet } from './hunting-sheet';
 import type { Editor } from './editor';
 import { schemas } from './schema';
 export const routes:Routes = [
   {path:'',pathMatch:'full',redirectTo:'dashboard'},
   {path:'dashboard',title:'Dashboard | TradeLens',loadComponent:()=>import('./dashboard').then(m=>m.Dashboard)},
+  {path:'guide',title:'User Guide | TradeLens',loadComponent:()=>import('./guide').then(m=>m.Guide)},
+  {path:'hunting-sheet',title:'Hunting Sheet | TradeLens',canDeactivate:[(sheet:HuntingSheet)=>sheet.canLeave()],
+    loadComponent:()=>import('./hunting-sheet').then(m=>m.HuntingSheet)},
   {path:'settings',title:'Settings | TradeLens',loadComponent:()=>import('./settings').then(m=>m.Settings)},
   ...Object.keys(schemas).flatMap(collection => [
     {path:collection,data:{collection},title:schemas[collection].title+' | TradeLens',loadComponent:()=>import('./records').then(m=>m.Records)},

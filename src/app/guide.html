@@ -1,0 +1,38 @@
+<div class="page-heading">
+  <div><h1>User Guide</h1><p>Find your way around TradeLens and practice with sample files.</p></div>
+</div>
+<div class="tabs guide-tabs" role="group" aria-label="Guide section">
+  <button [class.selected]="guideTab()==='workflows'" [attr.aria-pressed]="guideTab()==='workflows'" (click)="guideTab.set('workflows')">What you can do</button>
+  <button [class.selected]="guideTab()==='glossary'" [attr.aria-pressed]="guideTab()==='glossary'" (click)="guideTab.set('glossary')">Glossary</button>
+</div>
+@if (guideTab()==='workflows') {
+  <div class="guide-page-grid"><section class="surface subpanel guide-links" aria-label="TradeLens workflows">
+    <a class="result-link" routerLink="/hunting-sheet"><lucide-icon name="search" size="18"></lucide-icon><span><strong>Hunt for products</strong><small>Enter product ideas and compare estimated profit side by side in the Hunting Sheet.</small></span><lucide-icon name="arrow-right" size="16"></lucide-icon></a>
+    <a class="result-link" routerLink="/inventory"><lucide-icon name="package" size="18"></lucide-icon><span><strong>Manage stock</strong><small>Set reorder levels and record receipts, reservations and dispatches.</small></span><lucide-icon name="arrow-right" size="16"></lucide-icon></a>
+    <a class="result-link" routerLink="/orders"><lucide-icon name="shopping-bag" size="18"></lucide-icon><span><strong>Track orders and expenses</strong><small>Record order status, fees and costs, then review sales by currency.</small></span><lucide-icon name="arrow-right" size="16"></lucide-icon></a>
+    <a class="result-link" routerLink="/reports"><lucide-icon name="chart-column" size="18"></lucide-icon><span><strong>Review and export reports</strong><small>Filter records by date, market or client. Back up your workspace in Settings.</small></span><lucide-icon name="arrow-right" size="16"></lucide-icon></a>
+  </section>
+  <section class="surface subpanel guide-samples" aria-label="Spreadsheet import practice">
+    <h2>Practice importing Excel files</h2>
+    <p class="muted">Open a record page and choose <strong>Import</strong>. Check the column matches, then choose <strong>Validate and import</strong>.</p>
+    @if (store.mode()==='local') {
+      <button class="button compact" type="button" (click)="store.setDemo(!store.demo()).catch(error => store.notify(error,true))">
+        {{store.demo() ? 'Exit demo mode' : 'Enter demo mode'}}
+      </button>
+      @if (store.demo()) {<p class="muted">Demo mode is on. Imports here stay in the demo workspace.</p>}
+    }
+    <ul class="sample-list">
+      @for (sample of samples;track sample.collection) {
+        <li>
+          <span><a [routerLink]="['/',sample.collection]">{{sample.label}}</a><small>{{sample.detail}}</small></span>
+          <a class="button compact" [href]="'samples/'+sample.file" download [attr.aria-label]="'Download '+sample.label+' sample'"><lucide-icon name="arrow-down-to-line" size="14"></lucide-icon> Excel</a>
+        </li>
+      }
+    </ul>
+  </section></div>
+} @else {
+  <section class="surface subpanel guide-glossary">
+  <input class="control" type="search" placeholder="Find a term..." aria-label="Find a term" [ngModel]="query()" (ngModelChange)="query.set($event)">
+  <dl class="glossary">@for (term of glossary(); track term[0]) {<dt>{{term[0]}}</dt><dd>{{term[1]}}</dd>} @empty {<dd>No matching terms.</dd>}</dl>
+  </section>
+}

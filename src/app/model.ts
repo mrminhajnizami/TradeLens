@@ -16,7 +16,7 @@ export const flags: Record<string, string> = {USA:'🇺🇸', UK:'🇬🇧', AUS
 export const currencyFor: Record<string, string> = {USA:'USD', UK:'GBP', AUS:'AUD', Germany:'EUR', Spain:'EUR', France:'EUR', Italy:'EUR', Canada:'CAD', UAE:'AED', Pakistan:'PKR'};
 export const workspaceGroups = [
   {name: 'Product Intelligence', links: [
-    ['products','Product Database','layers'],['research','Product Research','search'],['product-comparison','Product Comparison','arrow-right-left'],
+    ['products','Product Database','layers'],['hunting-sheet','Hunting Sheet','list'],['research','Product Research','search'],['product-comparison','Product Comparison','arrow-right-left'],
     ['competitors','Competitor Analysis','chart-no-axes-column-increasing'],['market-comparison','Market Comparison','globe'],['calculator','Profit Calculator','calculator'],
     ['business-models','Business Models','briefcase-business'],['risks','Risk Assessments','shield-alert'],
   ]},

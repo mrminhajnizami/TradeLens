@@ -79,3 +79,36 @@
 .comparison-picker { padding-block-start: 7px; }
 .import-sample-preview { border: 1px solid var(--border); border-radius: var(--radius-sm); margin-block: 8px 12px; }
 .import-sample-preview summary { padding: 8px 10px; color: var(--accent); list-style: revert; }
+
+.guide-page-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 350px), 1fr)); gap: 14px; align-items: start; }
+.guide-tabs { margin-block-end: 14px; }
+.guide-page-grid .guide-samples { border: 1px solid var(--border); }
+.guide-glossary { display: grid; gap: 14px; }
+.guide-glossary > input { max-inline-size: 28rem; }
+
+.hunting-sheet { min-inline-size: 0; }
+.hunting-hint, .hunting-pages { padding: 9px 14px; }
+.hunting-scroll { overflow: auto; max-inline-size: 100%; max-block-size: min(70vh, 720px); }
+.hunting-table { min-inline-size: 1500px; table-layout: fixed; }
+.hunting-table th { position: sticky; inset-block-start: 0; z-index: 1; white-space: normal; background: var(--surface); }
+.hunting-table td { padding: 5px; vertical-align: middle; }
+.hunting-table .hunting-wide { inline-size: 160px; }
+.hunting-table .hunting-link { inline-size: 150px; }
+.hunting-table .hunting-currency { inline-size: 85px; }
+.hunting-table .hunting-number { inline-size: 96px; }
+.hunting-table .hunting-actions { inline-size: 132px; }
+.hunting-table .sheet-input { inline-size: 100%; min-inline-size: 0; min-block-size: 34px; padding-inline: 7px; }
+.hunting-table .sheet-notes { resize: vertical; }
+.hunting-table .hunting-dirty td { background: var(--accent-bg); }
+.hunting-table .sheet-metric { padding-inline: 6px; font-variant-numeric: tabular-nums; font-weight: 650; }
+.hunting-empty { padding: 14px; }
+@media (min-width: 761px) {
+  .hunting-table tr[data-row] > td:first-child, .hunting-table thead th:first-child {
+    position: sticky;
+    inset-inline-start: 0;
+    border-inline-end: 1px solid var(--border);
+  }
+  .hunting-table tr[data-row] > td:first-child { z-index: 1; background: var(--surface); }
+  .hunting-table tr.hunting-dirty > td:first-child { background: var(--accent-bg); }
+  .hunting-table thead th:first-child { z-index: 2; }
+}

@@ -151,3 +151,31 @@ test('sheet settings survive a full browser process restart',async({baseURL})=>{
     } finally {await second.close();}
   } finally {await rm(profile,{recursive:true,force:true});}
 });
+
+test('imports link-column titles and skips prefilled calculator rows',async({page})=>{
+  const book=utils.book_new();
+  const sheet=utils.aoa_to_sheet([
+    ['Ali Express Link','Ali Express Price','ebay link','ebay price','listed price','Price with Delivery','Final Price After Tax','Ad Rate %','Ad Charges','ebay fee','PROFIT','Margin Percentage'],
+    ['A synthetic source product title that is longer than eighty characters for testing the full title storage',14,'Listing',7.99,7.99,17.02,18.722,6,.52734,1.780185,-19.039525,-238.2919274],
+    [null,null,null,null,null,3.02,3.322,6,0,.33,-3.652,'#DIV/0!'],
+  ]);
+  sheet['C2'].l={Target:'https://example.com/listing'};
+  sheet['E2'].f='D2';
+  for(const key of ['F3','G3','I3','J3','K3'])sheet[key].f='0+0';
+  utils.book_append_sheet(book,sheet,'Ali express AU');
+  await page.goto('/hunting-sheet');
+  await page.getByLabel('Import Excel',{exact:true}).setInputFiles({
+    name:'link-titles.xlsx',mimeType:'application/octet-stream',buffer:write(book,{bookType:'xlsx',type:'buffer'}),
+  });
+  await expect(page.getByRole('checkbox',{name:'Fill missing product names from link text or item URLs'})).toBeChecked();
+  await expect(page.getByLabel('Import currency',{exact:true})).toHaveValue('AUD');
+  await page.getByLabel('Marketplace fee format',{exact:true}).selectOption('amount');
+  await expect(page.getByText('1 valid row · 0 with errors')).toBeVisible();
+  await expect(page.getByText(/different profit or ROI estimate/)).toContainText(/19\.04 in the workbook.*13\.04 in TradeLens/);
+  await page.getByRole('button',{name:'Import products'}).click();
+  await expect(page.getByText('1 imported, 0 duplicates skipped.')).toBeVisible();
+  await expect(page.getByLabel('Product name',{exact:true})).toHaveValue(/^A synthetic source product title/);
+  await expect(page.getByLabel('Source link',{exact:true})).toHaveValue('');
+  await expect(page.getByLabel('eBay / listing link',{exact:true})).toHaveValue('https://example.com/listing');
+  await expect(page.getByLabel('Currency',{exact:true})).toHaveValue('AUD');
+});

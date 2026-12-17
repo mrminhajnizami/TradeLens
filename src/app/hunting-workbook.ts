@@ -4,24 +4,27 @@ import type { SheetColumn } from './sheet-config';
 import { currencyIn, externalUrl } from './sheet-config';
 import { download, toCsv } from './files';
 
-export interface IncomingCell {value:Value; link?:string; percent?:boolean; money?:boolean; currency?:string|null;}
+export interface IncomingCell {value:Value; link?:string; percent?:boolean; money?:boolean; currency?:string|null; formula?:string;}
 export interface IncomingTab {name:string; rows:IncomingCell[][];}
 export const emptyCell:IncomingCell={value:null};
 export const normalizeHeader=(text:string)=>text.toLowerCase().replace(/[^a-z0-9]/g,'');
 const labels:Record<string,string[]>={
   name:['name','product name','item name','item','title','product title','supplier name','competitor name'],
-  supplierUrl:['source link','supplier link','supplier url','source url','sourcing link','aliexpress link'],
-  url:['ebay link','ebay url','product link','product url','listing link','listing url','marketplace url','marketplace link','shopify product link','amazon link','website'],
+  supplierUrl:['source link','supplier link','supplier url','source url','sourcing link','aliexpress link','catch link','dsz link'],
+  url:['ebay link','ebay url','product link','product url','listing link','listing url','marketplace url','marketplace link','shopify product link','amazon link','website','ebay seller link','ebay competitor link'],
   competitorUrl:['competitor link','competitor store link','competitor url'],
-  cost:['source price','cost price','supplier cost','unit cost','source cost','purchase price'],
-  price:['sale price','selling price','sell price','listing price','sale'],
+  cost:['source price','cost price','supplier cost','unit cost','source cost','purchase price','sourcing price','ali express price','catch price','dsz price'],
+  price:['sale price','selling price','sell price','listing price','listed price','sale'],
   adRate:['ad rate','advertising rate','ads percent','ad rate percentage'],
-  notes:['note','notes','remarks','comments'],
+  notes:['note','notes','remarks','comments','student remarks','empowerers remarks'],
   marketRate:['fee percentage','marketplace fee percentage','ebay fee rate'],
-  ambiguousFee:['ebay fee','marketplace fee','selling fee','platform fee'],
+  ambiguousFee:['ebay fee','marketplace fee','selling fee','platform fee','ebay fee including vat'],
   marketplaceAmount:['marketplace fee amount','ebay fee amount','total marketplace fee'],
-  importedProfit:['profit','estimated profit','profit per unit','profit / unit','net profit'],
+  importedProfit:['profit','estimated profit','profit per unit','profit / unit','net profit','gross margin','profit agansit product','profit against product'],
   importedRoi:['roi','roi percent','return on investment'],
+  importedMargin:['margin percentage','margin percent'],
+  deliveredCost:['price with delivery'], landedWithTax:['final price after tax'],
+  acquisitionCost:['ad charges'], tax:['amazon buying tax'],
   currency:['currency code','ccy'],
 };
 export function suggestColumn(header:string,columns:SheetColumn[],used:Set<string>) {
@@ -51,7 +54,7 @@ function cellValue(cell:CellObject|undefined):IncomingCell {
   else if(typeof cell.v==='string')value=cell.v.trim();
   else if(typeof cell.v==='number'||typeof cell.v==='boolean')value=cell.v;
   if(cell.t==='e') value=displayed||'#ERROR';
-  return {value,link:link||undefined,percent,money,currency:currencyIn(displayed)};
+  return {value,link:link||undefined,percent,money,currency:currencyIn(displayed),formula:cell.f};
 }
 export async function readHuntingWorkbook(file:File):Promise<IncomingTab[]> {
   if(file.size>8_000_000)throw new Error('Choose a file smaller than 8 MB.');
@@ -85,6 +88,36 @@ export function columnValue(cell:IncomingCell,column:SheetColumn):Value {
   if(column.kind==='percentage'&&cell.percent&&typeof cell.value==='number')return Number((cell.value*100).toPrecision(12));
   return cell.value;
 }
+export function worksheetMarket(name:string) {
+  if(/\b(?:AU|Australia)\b/i.test(name))return 'AUS';
+  if(/\b(?:UK|United Kingdom)\b/i.test(name))return 'UK';
+  if(/\b(?:USA|US|United States)\b/i.test(name))return 'USA';
+  return '';
+}
+
+export function workbookProductName(rows: Record<string,IncomingCell>) {
+  for(const key of ['supplierUrl','url','competitorUrl']){
+    const value=rows[key]?.value;
+    if(typeof value==='string'&&value.trim().length>=3&&!/^(?:[a-z]+:\/\/|www\.)/i.test(value)&&!rows[key].link)return value.trim();
+  }
+  for(const key of ['supplierUrl','url','competitorUrl']){
+    const cell=rows[key];
+    const link=externalUrl(cell?.link??cell?.value);
+    if(!link)continue;
+    const url=new URL(link);
+    const slug=url.pathname.split('/').filter(Boolean).find(part=>part.length>12&&/[-_]/.test(part)&&!/^[\d-]+$/.test(part));
+    if(slug){
+      try {
+        const decoded=decodeURIComponent(slug).replace(/[-_]+/g,' ').replace(/\.[a-z]{2,5}$/i,'').trim();
+        if(decoded)return decoded;
+      } catch {}
+    }
+    const id=url.pathname.split('/').filter(Boolean).at(-1);
+    if(id)return (/(^|\.)ebay\./i.test(url.hostname)?'eBay':url.hostname.replace(/^www\./i,''))+' item '+id;
+  }
+  return '';
+}
+
 export function classifyFee(cell:IncomingCell):'amount'|'percent'|'' {
   if(cell.percent||String(cell.value??'').trim().endsWith('%'))return 'percent';
   if(cell.money||/[$£€¥₹₨]|\b(?:USD|GBP|AUD|EUR|CAD|AED|PKR|Rs)\b/i.test(String(cell.value??'')))return 'amount';

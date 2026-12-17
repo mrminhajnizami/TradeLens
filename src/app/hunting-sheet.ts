@@ -2,10 +2,10 @@ import { Component, ElementRef, HostListener, computed, inject, signal, viewChil
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
 import { LucideAngularModule } from 'lucide-angular';
-import { number, amount, createEntry, currencies, enumValue, type Entry, type Value, type Values } from './model';
+import { number, amount, createEntry, currencies, currencyFor, enumValue, type Entry, type Value, type Values } from './model';
 import { profit } from './finance';
 import { download, toCsv } from './files';
-import { classifyFee, columnValue, emptyCell, exportHuntingFile, normalizeHeader, readHuntingWorkbook, suggestColumn, type IncomingTab } from './hunting-workbook';
+import { classifyFee, columnValue, emptyCell, exportHuntingFile, normalizeHeader, readHuntingWorkbook, suggestColumn, workbookProductName, worksheetMarket, type IncomingTab } from './hunting-workbook';
 import { currencyIn, customKinds, defaultHuntingSheet, examplePreset, externalUrl, makeSheet, parseSheetValue, sheetTemplate, sheetTemplates, templateColumns,
   type HuntingConfig, type SheetColumn, type SheetKind, type SheetPreset } from './sheet-config';
 import { Workspace } from './workspace';
@@ -51,6 +51,9 @@ export class HuntingSheet {
   readonly mappingName=signal('');
   readonly rawImport=signal<ImportState|null>(null);
   readonly feeUnit=signal<FeeUnit>('');
+  readonly nameFromLinks=signal(false);
+  readonly importCurrency=signal('');
+  readonly currencies=currencies;
   readonly applyImportDefaults=signal(false);
   readonly fixes=signal<Record<string,Value>>({});
   readonly exportFormat=signal('xlsx');
@@ -106,16 +109,36 @@ export class HuntingSheet {
   readonly importPreview=computed(()=>{
     const state=this.activeImport();
     if(!state)return {valid:[],errors:[],warnings:[]};
-    const columns=this.editableColumns(), missing=columns.filter(column=>column.required&&!state.mapping.includes(column.key)&&
+    const columns=this.editableColumns(), missing=columns.filter(column=>column.required&&!state.mapping.includes(column.key)&&!(column.key==='name'&&this.nameFromLinks())&&
       !(this.applyImportDefaults()&&hasValue(this.sheet().defaults[column.key])));
     const valid:Entry[]=[], errors:{line:number; message:string; name:string}[]=[], warnings:string[]=[];
     if(missing.length)return {valid,errors:[{line:0,message:'Map '+missing.map(column=>column.label).join(', ')+' before importing.',name:''}],warnings};
-    state.tabs[state.tab].rows.slice(state.header+1).forEach((row,index)=>{
-      if(!row.some(cell=>hasValue(cell.value)||cell.link))return;
+    const tab=state.tabs[state.tab];
+    const productFields=['name','supplierUrl','url','competitorUrl','cost','price'];
+    const hasProductFields=state.mapping.some(key=>productFields.includes(key));
+    tab.rows.slice(state.header+1).forEach((row,index)=>{
+      const mapped=Object.fromEntries(state.mapping.flatMap((key,position)=>key&&row[position]?[[key,row[position]]]:[]));
+      const fields=hasProductFields?productFields:Object.keys(mapped);
+      if(!fields.some(key=>{const cell=mapped[key];return cell&&(cell.link||!cell.formula&&hasValue(cell.value));}))return;
       const line=index+state.header+2;
       const values=this.newValues(this.applyImportDefaults());
       const detectedCurrencies=new Set<string>();
+      const deriveName=this.nameFromLinks()&&!hasValue(mapped['name']?.value);
       try {
+        const market=worksheetMarket(tab.name);
+        if(market&&!mapped['market']?.value)values['market']=market;
+        if(this.importCurrency()){
+          values['currency']=this.importCurrency();
+          delete values[defaultsKey(this.sheet().id,'currency')];
+        }
+        if(deriveName){
+          const title=workbookProductName(mapped);
+          if(title){
+            const limit=values['platform']==='eBay'?this.store.prefs().titleLimit:title.length;
+            values['name']=title.slice(0,limit).trim();
+            if(title.length>limit)values['sourceTitle']=title;
+          }
+        }
         for(const [position,target] of state.mapping.entries()){
           if(!target)continue;
           const cell=row[position]??emptyCell;
@@ -134,7 +157,11 @@ export class HuntingSheet {
             if(detected)detectedCurrencies.add(detected);
           }
           if(hasValue(replacement)||cell.value!==null||cell.link){
-            values[key]=parseSheetValue(column,replacement??columnValue(cell,column));
+            const raw=replacement??columnValue(cell,column);
+            // Some worksheets use a link column for either a URL or the product title.
+            if(deriveName&&values['name']&&key==='supplierUrl'&&!hasValue(replacement)&&!cell.link&&
+              typeof raw==='string'&&!/^(?:[a-z]+:\/\/|www\.)/i.test(raw))continue;
+            values[key]=parseSheetValue(column,raw);
             delete values[defaultsKey(this.sheet().id,key)];
           }
         }
@@ -149,6 +176,13 @@ export class HuntingSheet {
           values['currency']=[...detectedCurrencies][0];
           delete values[defaultsKey(this.sheet().id,'currency')];
         }
+        const cost=number(values['cost']);
+        const delivered=number(values['deliveredCost']);
+        const afterTax=number(values['landedWithTax']);
+        if(cost!==null&&delivered!==null&&delivered>=cost){
+          if(!hasValue(mapped['shipping']?.value))values['shipping']=delivered-cost;
+          if(afterTax!==null&&afterTax>=delivered&&!hasValue(mapped['tax']?.value))values['tax']=afterTax-delivered;
+        }
         this.validate(values);
         const result=profit({...values,quantity:1});
         if(result){
@@ -159,7 +193,10 @@ export class HuntingSheet {
             notes.push('Profit '+amount(importedProfit,currency)+' in the workbook, '+amount(result.unit,currency)+' in TradeLens.');
           if(typeof importedRoi==='number'&&result.roi!==null&&Math.abs(importedRoi-result.roi)>.015)
             notes.push('ROI '+importedRoi.toFixed(2)+'% in the workbook, '+result.roi.toFixed(2)+'% in TradeLens.');
-          if(notes.length)warnings.push('Row '+line+' · '+values['name']+' has a different profit or ROI. '+notes.join(' '));
+          const importedMargin=values['importedMargin'];
+          if(typeof importedMargin==='number'&&result.margin!==null&&Math.abs(importedMargin-result.margin)>.015)
+            notes.push('Margin '+importedMargin.toFixed(2)+'% in the workbook, '+result.margin.toFixed(2)+'% in TradeLens.');
+          if(notes.length)warnings.push('Row '+line+' · '+values['name']+' has a different profit or ROI estimate. '+notes.join(' '));
         }
         valid.push(createEntry(this.collection(),values));
       } catch(error) {errors.push({line,message:errorText(error),name:enumValue(values['name'])});}
@@ -454,7 +491,13 @@ export class HuntingSheet {
       if(key)used.add(key);
       return key;
     });
+    if(!mapping.includes('price')){
+      const ebayPrice=headerCells.findIndex(cell=>normalizeHeader(enumValue(cell.value))==='ebayprice');
+      if(ebayPrice>=0)mapping[ebayPrice]='price';
+    }
     this.rawImport.set({...state,header,mapping});
+    this.nameFromLinks.set(this.collection()==='products'&&!mapping.includes('name')&&mapping.some(key=>['supplierUrl','url','competitorUrl'].includes(key)));
+    this.importCurrency.set(currencyFor[worksheetMarket(state.tabs[state.tab].name)]??'');
     this.fixes.set({});this.feeUnit.set('');
   }
   mapImport(index:number,key:string) {
@@ -500,7 +543,7 @@ export class HuntingSheet {
     if(!this.activeImport()||!preview.valid.length||this.spreadsheetBusy()||this.saving())return;
     this.spreadsheetBusy.set(true);
     try {
-      const columns=this.editableColumns().filter(column=>!['market','platform','status','importedProfit','importedRoi'].includes(column.key));
+      const columns=this.editableColumns().filter(column=>!['market','platform','status','importedProfit','importedRoi','importedMargin'].includes(column.key));
       const collection=this.collection();
       const key=(row:Entry)=>row.collection===collection?JSON.stringify([row.values['platform']??this.newValues(false)['platform'],row.values['market']??this.newValues(false)['market'],...columns.map(column=>{
         const value=row.values[column.key];

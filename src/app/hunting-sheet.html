@@ -161,12 +161,21 @@
         <label>Worksheet <select class="control" aria-label="Worksheet" [ngModel]="workbook.tab" (ngModelChange)="selectImportTab($event)">@for(tab of workbook.tabs;track $index){<option [ngValue]="$index">{{tab.name}}</option>}</select></label>
         <label>Header row <input class="control hunting-width" type="number" min="1" [max]="workbook.tabs[workbook.tab].rows.length" [ngModel]="workbook.header+1" (ngModelChange)="setHeader($event-1)"></label>
         <label><input type="checkbox" [(ngModel)]="applyImportDefaults"> Fill missing values from sheet defaults</label>
+        <label>Currency for rows without one
+          <select class="control" aria-label="Import currency" [(ngModel)]="importCurrency"><option value="">Workspace default</option>
+            @for(currency of currencies;track currency){<option [value]="currency">{{currency}}</option>}
+          </select>
+        </label>
       </div>
       <div class="inline-actions" aria-label="Detected mappings">
         @for(cell of headers();track $index;let index=$index){@if(workbook.mapping[index]){
           <span>{{cell.value}} → <strong>{{mappingLabel(workbook.mapping[index])}}</strong></span>
         }}
       </div>
+      @if(!workbook.mapping.includes('name')&&(workbook.mapping.includes('supplierUrl')||workbook.mapping.includes('url'))){
+        <label><input type="checkbox" [(ngModel)]="nameFromLinks"> Fill missing product names from link text or item URLs</label>
+        @if(nameFromLinks()){<p class="muted">Review the suggested names below. Longer source titles are kept in Original product title.</p>}
+      }
       @if(workbook.mapping.includes('ambiguousFee')){
         <label class="field">Marketplace fee format
           <select class="control" aria-label="Marketplace fee format" [(ngModel)]="feeUnit"><option value="">Detect from cell formatting</option><option value="percent">Percentage of the sale</option><option value="amount">Total currency amount per unit</option></select>

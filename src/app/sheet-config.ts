@@ -35,6 +35,8 @@ export const productColumns=[
   field('investmentBasis','ROI investment basis','dropdown',['All fixed costs','Landed cost']),field('model','Business model'),field('supplierPlatform','Supplier platform'),field('competitorUrl','Competitor store link','url'),
   field('platformCost','Platform-related costs','currency'),field('acquisitionCost','Customer acquisition cost','currency'),
   field('codFee','COD fee','currency'),field('rtoCost','RTO allowance','currency'),field('importedProfit','Imported profit','currency'),field('importedRoi','Imported ROI (%)','percentage'),
+  field('importedMargin','Imported margin (%)','percentage'),field('sourceTitle','Original product title'),
+  field('deliveredCost','Supplier price with delivery','currency'),field('landedWithTax','Supplier price after tax','currency'),
 ];
 const supplierColumns=[{...field('name','Supplier name'),required:true,pinned:true},field('url','Supplier website','url'),field('platform','Supplier platform'),
   field('country','Country'),field('cost','Quoted unit cost','currency'),field('currency','Currency','dropdown',currencies),field('shipping','Shipping','currency'),
@@ -110,8 +112,8 @@ export function parseSheetValue(column:SheetColumn,raw:Value):Value {
     if(comma>point&&(point>=0||/^[-+]?\d+,\d{1,2}$/.test(digits)))digits=digits.replaceAll('.','').replace(',','.');
     else digits=digits.replaceAll(',','');
     const numeric=typeof raw==='number'?raw:digits?Number(digits):NaN;
-    if(!Number.isFinite(numeric)||(numeric<0&&!column.key.startsWith('custom_')&&!['importedProfit','importedRoi'].includes(column.key))||
-      column.kind==='percentage'&&column.key!=='importedRoi'&&(numeric<0||numeric>100))throw new Error('Enter a valid number for '+column.label+'.');
+    if(!Number.isFinite(numeric)||(numeric<0&&!column.key.startsWith('custom_')&&!['importedProfit','importedRoi','importedMargin'].includes(column.key))||
+      column.kind==='percentage'&&!['importedRoi','importedMargin'].includes(column.key)&&(numeric<0||numeric>100))throw new Error('Enter a valid number for '+column.label+'.');
     return numeric;
   }
   return text;

@@ -94,6 +94,13 @@ export class Workspace {
   private readonly cloudRows = signal<Entry[]>([]);
   private client?:SupabaseClient;
   private initializedCloud?:Promise<void>;
+  private accountId='';
+  private preferencesVersion=0;
+  readonly localChosen=signal(false);
+  readonly recovery=signal(false);
+  readonly sessionExpired=signal(false);
+  readonly lastSync=signal('');
+  readonly syncError=signal('');
   private queue = Promise.resolve();
   private readonly channel = typeof BroadcastChannel==='undefined'?null:new BroadcastChannel('tradelens-updates');
   readonly ready = signal(false);
@@ -107,7 +114,7 @@ export class Workspace {
   readonly theme = signal<Theme>('system');
   readonly dark = signal(document.documentElement.dataset['theme'] === 'dark');
   readonly message = signal<{text:string; error:boolean}|null>(null);
-  readonly visible = computed(() => this.mode() === 'cloud' ? this.cloudRows() : this.local().filter(row => !!row.demo === this.demo()));
+  readonly visible = computed(() => this.mode() === 'cloud' ? this.cloudRows() : this.cloudConfigured()&&!this.localChosen()?[]:this.local().filter(row => !!row.demo === this.demo()));
   private notificationTimer?:ReturnType<typeof setTimeout>;
 
   constructor() {
@@ -120,6 +127,8 @@ export class Workspace {
     this.applyTheme();
     this.channel?.addEventListener('message',()=>void this.database.then(database=>database.getAll('entries')).then(rows=>this.local.set(rows)).catch(error=>this.notify(error,true)));
     void this.load();
+    window.addEventListener('focus',()=>{if(this.mode()==='cloud'&&this.online())void this.refresh().catch(()=>{});});
+    window.addEventListener('online',()=>{if(this.mode()==='cloud')void this.refresh().catch(()=>{});});
   }
 
   private async load() {
@@ -129,10 +138,9 @@ export class Workspace {
       this.local.set(rows);
       if (isObject(prefs)) this.prefs.set({...defaults,...prefs});
       this.demo.set(demo === true);
-      if (mode === 'cloud') {
-        await this.setupCloud();
-        if (this.identity()) await this.enterCloud();
-      }
+      this.localChosen.set(mode==='local'||rows.some(row=>!row.demo));
+      await this.setupCloud();
+      if(this.identity()&&mode!=='local'&&!this.recovery())await this.enterCloud();
     } catch (error) {
       this.notify(error,true);
     } finally {
@@ -170,6 +178,8 @@ export class Workspace {
     await (await this.database).delete('prefs',key);
   }
   async settings(changes:Partial<Preferences>|((current:Preferences)=>Partial<Preferences>)) {
+    if(this.mode()==='cloud')return this.updateHuntingSheet(changes,[]);
+
     const transaction=(await this.database).transaction('prefs','readwrite');
     const saved=await transaction.store.get('settings');
     const current={...defaults,...(isObject(saved)?saved:{})};
@@ -177,6 +187,27 @@ export class Workspace {
     await transaction.store.put(next,'settings');
     await transaction.done;
     this.prefs.set(next);
+  }
+  updateHuntingSheet(changes:Parameters<Workspace['settings']>[0]|undefined,rows:Entry[]) {
+    return this.serial(async () => {
+      const existing=new Map(this.visible().map(row=>[row.id,row]));
+      const updated=rows.map(row=>{
+        const current=existing.get(row.id);
+        if(current && current.updated!==row.updated)throw new Error('A record changed. Reload the sheet before trying again.');
+        const stamp=new Date(Math.max(Date.now(),Date.parse(row.updated)+1)).toISOString();
+        return {...row,updated:stamp,demo:this.mode()==='local'&&this.demo()};
+      });
+      if(this.mode()==='local'){
+        const saved=await (await this.database).get('prefs','settings');
+        const current={...defaults,...(isObject(saved)?saved:{})};
+        const settings=changes?{...current,...(typeof changes==='function'?changes(current):changes)}:undefined;
+        await this.writeLocal(updated,[],[],settings);
+      }else {
+        const current=this.prefs();
+        const settings=changes?{...current,...(typeof changes==='function'?changes(current):changes)}:null;
+        await this.commitCloudRows(updated,settings,existing);
+      }
+    });
   }
   async setDemo(enabled:boolean) {
     if (this.mode() !== 'local') await this.enterLocal();
@@ -226,7 +257,9 @@ export class Workspace {
       const orderMovement = collection === 'orders' ? this.orderMovement(row) : undefined;
       const rows=orderMovement?[row,orderMovement]:[row];
       if(attachment) await this.writeLocal(rows,[],[attachment]);
-      else await this.write(rows);
+      else if(this.mode()==='cloud'&&!orderMovement&&collection!=='movements'&&collection!=='orders'){
+        await this.commitCloudRows(rows,null,new Map(current?[[current.id,current]]:[]));
+      }else await this.write(rows);
       return row;
     });
   }
@@ -338,22 +371,22 @@ export class Workspace {
     if(error||!data.user) throw new Error('Sign in to access this attachment.');
     return data.user.id+'/'+id;
   }
-  async backup() {
+  async backup(local=this.mode()==='local') {
     const database=await this.database;
     const transaction=database.transaction(['entries','files','prefs'],'readonly');
-    const local=this.mode()==='local';
     const [records,storedFiles,settings]=await Promise.all([
       local ? transaction.objectStore('entries').getAll() : this.cloudRows(),
-      local ? transaction.objectStore('files').getAll() : [],
-      transaction.objectStore('prefs').get('settings'),
+      local ? transaction.objectStore('files').getAll() : [] as StoredFile[],
+      local ? transaction.objectStore('prefs').get('settings') : this.prefs(),
       transaction.done,
     ]);
-    const entries=records.filter(row=>!row.demo).map(row=>{
-      if(local || !row.values['attachment'])return row;
-      const values={...row.values};
-      delete values['attachment'];
-      return {...row,values};
-    });
+    const entries=records.filter(row=>!row.demo);
+    if(!local){
+      for(const row of entries.filter(row=>row.values['attachment'])){
+        const data=await this.attachment(row);
+        storedFiles.push({id:row.id,name:String(row.values['attachment']),type:data.type,data});
+      }
+    }
     const files:BackupFile[]=[];
     const ids=new Set(entries.map(row=>row.id));
     for(const file of storedFiles.filter(file=>ids.has(file.id))) {
@@ -460,8 +493,21 @@ export class Workspace {
         if(theme) this.setTheme(theme);
       }
       else {
-        if(files.length || preferences) throw new Error('Restore backups with local attachments in local mode before copying records to cloud.');
-        await this.write(accepted,removed,true);
+        const account=this.accountId;
+        const storage=this.client!.storage.from('workspace-files');
+        const uploaded:string[]=[];
+        try {
+          for(const file of files.filter(file=>acceptedIds.has(file.id))){
+            const path=account+'/'+file.id;
+            const {error}=await storage.upload(path,file.data,{contentType:file.type,upsert:false});
+            if(error)throw error;
+            uploaded.push(path);
+          }
+          await this.commitCloudRows(accepted,preferences?this.mergeCloudPreferences(preferences):null,new Map());
+        }catch(error){
+          if(uploaded.length&&account===this.accountId)await storage.remove(uploaded);
+          throw error;
+        }
       }
       return accepted.length;
     });
@@ -474,7 +520,30 @@ export class Workspace {
   private signature(row:Entry) {
     const persistentIdentity = ['products','suppliers','clients','research'].includes(row.collection);
     if (!persistentIdentity) return row.id;
-    return [row.collection,row.values['name'],row.values['product'],row.values['market'],row.values['platform']].map(value => String(value ?? '').trim().toLowerCase()).join('|');
+    return [row.collection,row.values['huntingSheetId']??(row.collection==='products'?'main':''),row.values['name'],row.values['product'],row.values['market'],row.values['platform']].map(value => String(value ?? '').trim().toLowerCase()).join('|');
+  }
+  private async commitCloudRows(rows:Entry[],settings:Preferences|null,expected:Map<string,Entry>) {
+    const account=this.accountId;
+    const recordChanges=rows.map(row=>({...row,expectedUpdated:expected.get(row.id)?.updated??null}));
+    const {data,error}=await this.client!.rpc('update_hunting_sheet',{
+      expected_version:this.preferencesVersion,new_settings:settings,record_changes:recordChanges,
+    });
+    if(error)throw error;
+    if(account!==this.accountId)throw new Error('The cloud session changed. Sign in and refresh.');
+    this.preferencesVersion=data;
+    if(settings)this.prefs.set(settings);
+    const replaced=new Set(rows.map(row=>row.id));
+    this.cloudRows.update(current=>[...current.filter(row=>!replaced.has(row.id)),...rows]);
+    this.lastSync.set(new Date().toISOString());
+  }
+  private mergeCloudPreferences(incoming:Preferences):Preferences {
+    const current=this.prefs();
+    const merge=<T>(current:T[],imported:T[],key:(item:T)=>string)=>[...new Map([...imported,...current].map(item=>[key(item),item])).values()];
+    return {...current,
+      huntingSheets:merge(current.huntingSheets,incoming.huntingSheets,item=>item.id),
+      huntingMappings:merge(current.huntingMappings,incoming.huntingMappings,item=>item.name),
+      huntingPresets:merge(current.huntingPresets,incoming.huntingPresets,item=>item.id),
+    };
   }
   private async write(rows:Entry[],remove:string[] = [],insertOnly=false) {
     if (this.mode() === 'local') return this.writeLocal(rows,remove);
@@ -505,9 +574,12 @@ export class Workspace {
     this.channel?.postMessage('entries');
   }
   private serial<T>(operation:()=>Promise<T>):Promise<T> {
+    const mode=this.mode(), owner=this.accountId;
     const next = this.queue.then(async ()=>{
-      if(this.mode()==='cloud') {
-        await this.refreshCloud();
+      if(mode!==this.mode()||owner!==this.accountId)throw new Error('Workspace changed. Reopen the record before saving.');
+      if(mode==='cloud') {
+        await this.refresh();
+        if(mode!==this.mode()||owner!==this.accountId)throw new Error('Cloud session changed. Sign in again.');
         return operation();
       }
       if(!navigator.locks)return operation();
@@ -535,44 +607,96 @@ export class Workspace {
         this.client = createClient(config.url,config.publishableKey);
         this.cloudConfigured.set(true);
         const {data} = await this.client.auth.getSession();
+        this.accountId=data.session?.user.id??'';
         this.identity.set(data.session?.user.email ?? '');
-        this.client.auth.onAuthStateChange((_event,session) => {
-          this.identity.set(session?.user.email ?? '');
-          if (!session) {
+        this.client.auth.onAuthStateChange((event,session) => {
+          const account=session?.user.id??'';
+          if(account!==this.accountId){
             this.cloudRows.set([]);
-            this.mode.set('local');
+            if(this.mode()==='cloud'){
+              this.sessionExpired.set(true);
+              this.prefs.set(defaults);
+              this.preferencesVersion=0;
+              this.mode.set('local');
+              this.localChosen.set(false);
+            }
           }
+          this.accountId=account;
+          this.identity.set(session?.user.email ?? '');
+          if(event==='PASSWORD_RECOVERY')this.recovery.set(true);
         });
       } catch (error) {this.notify(error,true);}
     })();
     return this.initializedCloud;
   }
-  async signIn(email:string) {
-    if (!this.client) throw new Error('Cloud configuration is unavailable.');
-    const base=new URL(document.baseURI);
-    const redirect=base.pathname==='/'?new URL('settings',base):base;
-    const {error}=await this.client.auth.signInWithOtp({email,options:{emailRedirectTo:redirect.href}});
-    if (error) throw error;
+  private authClient() {
+    if(!this.client)throw new Error('Cloud configuration is unavailable.');
+    return this.client.auth;
+  }
+  async authenticate(action:'login'|'signup'|'forgot'|'password',email:string,password:string) {
+    const auth=this.authClient();
+    const redirect=new URL('login',document.baseURI).href;
+    const result=await ({
+      login:()=>auth.signInWithPassword({email,password}),
+      signup:()=>auth.signUp({email,password,options:{emailRedirectTo:redirect}}),
+      forgot:()=>auth.resetPasswordForEmail(email,{redirectTo:redirect}),
+      password:()=>auth.updateUser({password}),
+    }[action]());
+    if(result.error)throw result.error;
+    if(action==='password')this.recovery.set(false);
+    if(this.identity()&&action!=='forgot'&&!this.recovery())await this.enterCloud();
   }
   async signOut() {
     const result = await this.client?.auth.signOut();
     if (result?.error) throw result.error;
-    await this.enterLocal();
+    this.recovery.set(false);
+    this.sessionExpired.set(false);
+    this.cloudRows.set([]);
+    this.prefs.set(defaults);
+    this.localChosen.set(false);
+    await (await this.database).put('prefs','cloud','mode');
   }
   async enterLocal() {
+    this.sessionExpired.set(false);
+    const database=await this.database;
+    const saved=await database.get('prefs','settings');
+    this.prefs.set({...defaults,...(isObject(saved)?saved:{})});
     this.mode.set('local');
-    await (await this.database).put('prefs','local','mode');
+    this.localChosen.set(true);
+    await database.put('prefs','local','mode');
   }
   async enterCloud() {
     if (!this.identity()) throw new Error('Sign in to open your cloud workspace.');
-    await this.refreshCloud();
+    await this.refresh();
+    this.sessionExpired.set(false);
     this.mode.set('cloud');
+    this.localChosen.set(false);
     this.demo.set(false);
     const database = await this.database;
     await Promise.all([database.put('prefs','cloud','mode'),database.put('prefs',false,'demo')]);
   }
-  private async refreshCloud() {
-    if (!this.client) return;
+  async refresh() {
+    const account=this.accountId;
+    try {
+      if(!account||!this.client||!this.online())throw new Error('Reconnect to synchronize your cloud workspace.');
+      const [rows,result]=await Promise.all([
+        this.readCloud(),
+        this.client.from('workspace_preferences').select('settings,version').maybeSingle(),
+      ]);
+      if(result.error)throw result.error;
+      if(account!==this.accountId)throw new Error('Cloud session changed. Sign in again.');
+      this.prefs.set(result.data?backupPreferences(result.data.settings):defaults);
+      this.preferencesVersion=result.data?.version??0;
+      this.cloudRows.set(rows);
+      this.lastSync.set(new Date().toISOString());
+      this.syncError.set('');
+    }catch(error){
+      this.syncError.set(error && typeof error==='object' && 'message' in error ? String(error.message) : String(error));
+      throw error;
+    }
+  }
+  private async readCloud() {
+    if (!this.client) throw new Error('Cloud configuration is unavailable.');
     const rows:Entry[] = [];
     for (let offset=0;;offset+=500) {
       const {data,error} = await this.client.from('workspace_entries').select('id,collection,created,updated,values').order('id').range(offset,offset+499);
@@ -580,12 +704,12 @@ export class Workspace {
       rows.push(...data.filter(validEntry));
       if (data.length < 500) break;
     }
-    this.cloudRows.set(rows);
+    return rows;
   }
   localCount() {return this.local().filter(row => !row.demo).length;}
   async migrationPreview() {
     if(this.mode()!=='cloud') throw new Error('Open the cloud workspace first.');
-    await this.refreshCloud();
+    await this.refresh();
     const rows=this.local().filter(row=>!row.demo);
     const ids=new Set(this.cloudRows().map(row=>row.id));
     const signatures=new Set(this.cloudRows().map(row=>this.signature(row)));
@@ -595,17 +719,19 @@ export class Workspace {
       if(ids.has(row.id) || signatures.has(signature)) skipped.push(String(row.values['name']));
       signatures.add(signature);
     }
-    return {total:rows.length,skipped,attachments:rows.filter(row=>row.values['attachment']).length};
+    const counts=Object.entries(rows.reduce<Record<string,number>>((counts,row)=>{
+      counts[row.collection]=(counts[row.collection]??0)+1;
+      return counts;
+    },{}));
+    return {total:rows.length,skipped,counts,attachments:rows.filter(row=>row.values['attachment']).length};
   }
   async migrate() {
     if (this.mode() !== 'cloud') throw new Error('Open the cloud workspace first.');
-    await this.refreshCloud();
+    await this.refresh();
     const rows=this.local().filter(row=>!row.demo);
-    const accepted=await this.importEntries(rows.map(row=>{
-      const values={...row.values};
-      delete values['attachment'];
-      return {...row,values};
-    }),{migration:true});
+    const database=await this.database;
+    const [files,settings]=await Promise.all([database.getAll('files'),database.get('prefs','settings')]);
+    const accepted=await this.importEntries(rows,{migration:true,files,preferences:settings?backupPreferences(settings):undefined});
     return {accepted,skipped:rows.length-accepted};
   }
 }

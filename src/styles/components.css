@@ -206,3 +206,24 @@ select.control[multiple] { appearance: auto; background-image: none; padding-inl
 .sample-list li { display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: center; gap: 8px; padding: 7px 0; }
 .sample-list li + li { border-block-start: 1px solid var(--border); }
 .sample-list span > a { font-weight: 650; }
+
+tl-url-input { display: block; min-inline-size: 0; }
+.url-control { --url-actions-width: 54px; position: relative; min-inline-size: 0; }
+.url-control > input.control {
+  display: block;
+  inline-size: 100%;
+  padding-inline-end: calc(var(--url-actions-width) + 4px);
+}
+.url-control > input:not(:focus) { text-overflow: ellipsis; }
+.url-control-actions {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-end: 3px;
+  display: flex;
+  align-items: center;
+  inline-size: var(--url-actions-width);
+  gap: 2px;
+}
+.url-control-actions .icon-button { inline-size: 26px; block-size: 26px; min-block-size: 0; }
+.url-control-actions .icon-button:disabled { opacity: .42; }
+.url-control-actions .icon-button.url-copied { color: var(--accent); }

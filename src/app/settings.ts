@@ -1,7 +1,7 @@
 import { Component, inject, signal } from '@angular/core';
 import { DatePipe } from '@angular/common';
 import { FormsModule } from '@angular/forms';
-import { RouterLink } from '@angular/router';
+import { Router, RouterLink } from '@angular/router';
 import { LucideAngularModule } from 'lucide-angular';
 import { defaults, Workspace, type Theme, type WorkspaceBackup } from './workspace';
 import { currencies, markets, platforms } from './model';
@@ -17,7 +17,6 @@ export class Settings {
   readonly markets=markets;
   readonly platforms=platforms;
   readonly factors=factors;
-  readonly email=signal('');
   readonly busy=signal(false);
   readonly backup=signal<WorkspaceBackup|null>(null);
   readonly restorePreferences=signal(false);
@@ -135,8 +134,16 @@ export class Settings {
   }
   demo(enabled:boolean){return this.run(()=>this.store.setDemo(enabled),enabled?'Demo workspace opened.':'Local workspace opened.');}
   resetDemo(){if(confirm('Reset all sample records?'))void this.run(()=>this.store.resetDemo(),'Demo records reset.');}
-  login(){return this.run(()=>this.store.signIn(this.email().trim()),'Check your email for a sign-in link.');}
   cloud(){return this.run(()=>this.store.enterCloud(),'Cloud workspace opened.');}
   local(){return this.run(()=>this.store.enterLocal(),'Local workspace opened.');}
-  signout(){return this.run(()=>this.store.signOut(),'Signed out of cloud workspace.');}
+  private readonly router=inject(Router);
+  backupLocal(){return this.run(async ()=>{
+    const {json}=await this.store.backup(true);
+    download('tradelens-local-backup.json',json,'application/json');
+  },'Local backup downloaded.');}
+  refreshCloud(){return this.run(()=>this.store.refresh(),'Cloud workspace synchronized.');}
+  signout(){return this.run(async ()=>{
+    await this.store.signOut();
+    await this.router.navigate(['/login']);
+  },'Signed out of cloud workspace.');}
 }

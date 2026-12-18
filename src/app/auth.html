@@ -1,0 +1,37 @@
+<main class="auth-page">
+  <section class="surface subpanel auth-card">
+    <div class="brand">
+      <img src="brand.svg" alt="" width="40" height="40">
+      <span><strong>TradeLens</strong><small>E-commerce Intelligence</small></span>
+    </div>
+    <h1>{{headings[action()]}}</h1>
+    @if(store.cloudConfigured()){
+      <form class="editor-form" (ngSubmit)="submit()">
+        @if(action()!=='password'){
+          <label class="field">Email
+            <input name="email" class="control" type="email" autocomplete="email" [(ngModel)]="email" required [disabled]="busy()">
+          </label>
+        }
+        @if(action()!=='forgot'){
+          <label class="field">Password
+            <input name="password" class="control" type="password" [autocomplete]="action()==='login'?'current-password':'new-password'"
+              [attr.minlength]="action()==='login'?null:8" [(ngModel)]="password" required [disabled]="busy()">
+          </label>
+        }
+        <button class="button primary" type="submit" [disabled]="busy()">{{busy()?'Working…':buttons[action()]}}</button>
+      </form>
+      @if(action()!=='password'){
+        <div class="inline-actions">
+          @if(action()!=='login'){<button class="text-button" (click)="choose('login')" [disabled]="busy()">Sign in</button>}
+          @if(action()!=='signup'){<button class="text-button" (click)="choose('signup')" [disabled]="busy()">Create an account</button>}
+          @if(action()!=='forgot'){<button class="text-button" (click)="choose('forgot')" [disabled]="busy()">Forgot password?</button>}
+        </div>
+      }
+    }@else{
+      <p>Cloud sign-in is unavailable on this site.</p>
+    }
+    @if(message()){<p role="status">{{message()}}</p>}
+    @if(error()){<p class="form-error" role="alert">{{error()}}</p>}
+    @if(!store.recovery()){<button class="button" (click)="continueLocal()" [disabled]="busy()">Continue with a local workspace</button>}
+  </section>
+</main>

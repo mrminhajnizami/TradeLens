@@ -29,6 +29,12 @@
         <div class="form-grid">
           @for (field of group.fields; track field.key) {
             @if (field.key!=='order' || collection()!=='movements') {
+            @if (field.kind==='url') {
+              <div class="field">
+                <label [for]="'editor-'+field.key">{{field.label}}</label>
+                <tl-url-input [label]="field.label" [inputId]="'editor-'+field.key" [source]="field.key==='supplierUrl'" [formControlName]="field.key"></tl-url-input>
+              </div>
+            } @else {
             <label class="field" [class.wide]="field.kind==='long'">
               <span>{{field.label}} @if(field.key==='name') {<small>Required</small>}</span>
               @if (field.options) {
@@ -44,10 +50,8 @@
               } @else {
                 <input class="control" [type]="field.kind || 'text'" [formControlName]="field.key" [attr.aria-label]="field.label" [attr.aria-required]="field.key==='name'?true:null">
               }
-              @if(field.kind==='url'){
-                @if(externalUrl(values()[field.key]);as link){<a [href]="link" [title]="link" target="_blank" rel="noopener noreferrer">{{field.key==='supplierUrl'?'Open Source':'Open link'}}</a>}
-              }
             </label>
+            }
             }
           }
         </div>

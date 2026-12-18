@@ -50,7 +50,13 @@
       <div class="form-grid filter-grid">
         @for (item of availableFilters();track item[0]) {
           <label class="field"><span>{{item[1]}}</span>
-            @if(item[0]==='missing'){<select class="control" [ngModel]="filterValues()[item[0]]||''" (ngModelChange)="update(item[0],$event)"><option value="">No restriction</option>@for(field of fields();track field.key){<option [value]="field.key">{{field.label}}</option>}</select>}
+            @if(item[0]==='huntingSheetId'){
+              <select class="control" [ngModel]="filterValues()[item[0]]||''" (ngModelChange)="update(item[0],$event)">
+                <option value="">All sheets</option><option value="main">{{mainSheetName()}}</option>
+                @for(sheet of store.prefs().huntingSheets;track sheet.id){@if(sheet.id!=='main'){<option [value]="sheet.id">{{sheet.name}}</option>}}
+              </select>
+            }
+            @else if(item[0]==='missing'){<select class="control" [ngModel]="filterValues()[item[0]]||''" (ngModelChange)="update(item[0],$event)"><option value="">No restriction</option>@for(field of fields();track field.key){<option [value]="field.key">{{field.label}}</option>}</select>}
             @else if(item[0]==='status' && ['products','research'].includes(collection())){<select class="control" [ngModel]="filterValues()[item[0]]||''" (ngModelChange)="update(item[0],$event)"><option value="">All statuses</option>@for(status of statuses;track status){<option>{{status}}</option>}</select>}
             @else {<input class="control" [type]="item[0]==='dateFrom'?'date':isNumeric(item[0])?'number':'text'" [ngModel]="filterValues()[item[0]]||''" (ngModelChange)="update(item[0],$event == null ? '' : $event.toString())">}
           </label>
@@ -111,7 +117,7 @@
           <tr><td><input type="checkbox" [attr.aria-label]="'Select '+text(row.values['name'])" [checked]="selection().includes(row.id)" (change)="toggle(row.id)"></td>
             @for(col of columns();track col){
               @if(col==='name'){<th scope="row"><a class="product-link" [routerLink]="['/',collection(),row.id]">{{display(row,col)}}</a></th>}
-              @else{<td>@if(col==='status'){<span class="pill" [class.positive]="row.values[col]==='Approved'||row.values[col]==='Completed'" [class.info]="row.values[col]==='Researching'">{{display(row,col)}}</span>}@else if ((isUrlField(col) ? externalUrl(row.values[col]) : null); as link){<a [href]="link" [title]="link" target="_blank" rel="noopener noreferrer">Open link</a>}@else {<span>{{display(row,col)}}</span>}</td>}
+              @else{<td>@if(col==='status'){<span class="pill" [class.positive]="row.values[col]==='Approved'||row.values[col]==='Completed'" [class.info]="row.values[col]==='Researching'">{{display(row,col)}}</span>}@else if(isUrlField(col)){<tl-url-input class="record-url" [label]="label(col)" [source]="col==='supplierUrl'" [readOnly]="true" [ngModel]="row.values[col]??null"></tl-url-input>}@else {<span>{{display(row,col)}}</span>}</td>}
             }
             <td><div class="inline-actions tight"><a class="icon-button" [attr.aria-label]="'Edit '+text(row.values['name'])" [routerLink]="['/',collection(),row.id]"><lucide-icon name="pencil" size="16"></lucide-icon></a>
               @if(['products','suppliers','notes'].includes(collection())){<button class="icon-button" [attr.aria-pressed]="!!row.values['favorite']" [attr.aria-label]="'Favorite '+text(row.values['name'])" (click)="favorite(row)"><lucide-icon name="star" size="17"></lucide-icon></button>}

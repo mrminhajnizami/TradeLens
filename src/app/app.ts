@@ -1,4 +1,4 @@
-import { Component, DestroyRef, ElementRef, HostListener, computed, inject, signal, viewChild } from '@angular/core';
+import { Component, DestroyRef, ElementRef, HostListener, computed, effect, inject, signal, viewChild } from '@angular/core';
 import { Router, RouterLink, RouterLinkActive, RouterOutlet, NavigationEnd } from '@angular/router';
 import { FormsModule } from '@angular/forms';
 import { LucideAngularModule } from 'lucide-angular';
@@ -75,6 +75,12 @@ export class App {
   private searchTimer?:ReturnType<typeof setTimeout>;
 
   constructor() {
+    effect(()=>{
+      const path=this.path();
+      if(path!=='/login'&&this.store.sessionExpired()){
+        void this.router.navigate(['/login'],{queryParams:{next:this.router.url}});
+      }
+    });
     if (this.welcome()) {
       const timer = setTimeout(() => this.welcome.set(false), 920);
       inject(DestroyRef).onDestroy(() => clearTimeout(timer));
@@ -86,6 +92,10 @@ export class App {
       if (this.dialog()?.nativeElement.open) this.dialog()?.nativeElement.close();
       window.scrollTo(0,0);
     });
+  }
+  skipToMain(event:MouseEvent){
+    event.preventDefault();
+    document.getElementById('main')?.focus();
   }
   label(row:Entry) {return enumValue(row.values['name'],'Untitled');}
   active(path:string) {return this.path() === '/'+path || this.path().startsWith('/'+path+'/');}

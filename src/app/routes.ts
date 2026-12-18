@@ -1,8 +1,20 @@
-import { Routes } from '@angular/router';
+import { CanActivateChildFn, Router, Routes } from '@angular/router';
+import { inject } from '@angular/core';
+import { Workspace } from './workspace';
 import type { HuntingSheet } from './hunting-sheet';
 import type { Editor } from './editor';
 import { schemas } from './schema';
+const workspaceAccess:CanActivateChildFn=async (_route,state)=>{
+  const store=inject(Workspace), router=inject(Router);
+  await store.setupCloud();
+  if(!store.cloudConfigured())return true;
+  while(!store.ready())await new Promise(resolve=>setTimeout(resolve,20));
+  if(store.recovery()||!store.localChosen()&&store.mode()!=='cloud')return router.createUrlTree(['/login'],{queryParams:{next:state.url}});
+  return true;
+};
 export const routes:Routes = [
+  {path:'login',title:'Sign in | TradeLens',loadComponent:()=>import('./auth').then(m=>m.Auth)},
+  {path:'',canActivateChild:[workspaceAccess],children:[
   {path:'',pathMatch:'full',redirectTo:'dashboard'},
   {path:'dashboard',title:'Dashboard | TradeLens',loadComponent:()=>import('./dashboard').then(m=>m.Dashboard)},
   {path:'guide',title:'User Guide | TradeLens',loadComponent:()=>import('./guide').then(m=>m.Guide)},
@@ -18,4 +30,5 @@ export const routes:Routes = [
     {path:view,data:{view},loadComponent:()=>import('./analysis').then(m=>m.Analysis)}
   )),
   {path:'**',redirectTo:'dashboard'},
+  ]},
 ];

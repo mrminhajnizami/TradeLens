@@ -84,17 +84,27 @@
     <section class="surface subpanel">
       <h2><lucide-icon name="shield-alert" size="20"></lucide-icon> Cloud workspace</h2>
       @if(!store.identity()){
-        <form class="inline-actions" (ngSubmit)="login()"><input class="control" type="email" placeholder="Email address" aria-label="Email address" name="email" [ngModel]="email()" (ngModelChange)="email.set($event)" required><button class="button primary" [disabled]="busy()">Email me a sign-in link</button></form>
+        <a class="button primary" routerLink="/login">Sign in or create an account</a>
       } @else {
-        <p>{{store.identity()}}</p><div class="inline-actions">
+        <p>Signed in as {{store.identity()}}</p>
+        @if(store.mode()==='cloud'){
+          <p class="muted">{{store.online()?'Cloud workspace':'Offline · cloud saves require a connection'}}</p>
+          @if(store.lastSync()){<p class="muted">Last synchronized {{store.lastSync() | date:'medium'}}</p>}
+          @if(store.syncError()){<p class="form-error" role="alert">{{store.syncError()}}</p>}
+        }
+        <div class="inline-actions">
+          <a class="button" routerLink="/login" [queryParams]="{account:'password',next:'/settings'}">Change password</a>
+          @if(store.mode()==='cloud'){<button class="button" (click)="refreshCloud()" [disabled]="busy()||!store.online()">Synchronize now</button>}
           @if(store.mode()==='cloud'){<button class="button" (click)="local()">Switch to local workspace</button><button class="button" (click)="previewMigration()" [disabled]="busy()||!store.localCount()">Preview {{store.localCount()}} local records</button>}
           @else {<button class="button" (click)="cloud()">Open cloud workspace</button>}
           <button class="button" (click)="signout()">Sign out</button>
         </div>
         @if(store.mode()==='cloud' ? migration() : null;as plan){
-          <p>{{plan.total-plan.skipped.length}} new records · {{plan.skipped.length}} matches to skip · {{plan.attachments}} attachments to transfer separately</p>
+          <p>{{plan.total-plan.skipped.length}} new records · {{plan.skipped.length}} matches to skip · {{plan.attachments}} records with attachments</p>
+          <details><summary>Records by collection</summary><ul>@for(item of plan.counts;track item[0]){<li>{{item[0]}} · {{item[1]}}</li>}</ul></details>
           @if(plan.skipped.length){<details><summary>Review matching names</summary><ul>@for(name of plan.skipped;track $index){<li>{{name}}</li>}</ul></details>}
           <div class="inline-actions">
+            <button class="button" (click)="backupLocal()" [disabled]="busy()">Download local JSON backup</button>
             <button class="button primary" (click)="migrate()" [disabled]="busy()||plan.total===plan.skipped.length">{{copying()?'Copying records…':'Copy new records'}}</button>
             <button class="button" (click)="migration.set(null)" [disabled]="busy()">Cancel</button>
           </div>

@@ -3,6 +3,7 @@ import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
 import { LucideAngularModule } from 'lucide-angular';
 import { Workspace } from './workspace';
+import { guideSections } from './guide-content';
 import { importSamples } from './import-samples';
 
 const glossary:Record<string,string> = {
@@ -39,6 +40,23 @@ export class Guide {
   readonly samples=importSamples;
   readonly guideTab=signal<'workflows'|'glossary'>('workflows');
   readonly query=signal('');
+  readonly guideQuery=signal('');
+  readonly topics=guideSections.flatMap(section=>section.topics);
+  readonly selectedTopic=signal(this.topics[0].id);
+  readonly sections=computed(()=>{
+    const query=this.guideQuery().trim().toLowerCase();
+    return guideSections.map(section=>({...section,topics:section.topics.filter(topic=>
+      [section.title,topic.title,...topic.steps].join(' ').toLowerCase().includes(query)
+    )})).filter(section=>section.topics.length);
+  });
+  readonly visibleTopics=computed(()=>this.sections().flatMap(section=>section.topics));
+  readonly topic=computed(()=>this.visibleTopics().find(topic=>topic.id===this.selectedTopic())??this.visibleTopics()[0]);
+  readonly topicIndex=computed(()=>this.visibleTopics().indexOf(this.topic()));
+  moveTopic(offset:number){
+    const next=this.visibleTopics()[this.topicIndex()+offset];
+    if(next)this.selectedTopic.set(next.id);
+  }
+
   readonly glossary=computed(()=>{
     const query=this.query().trim().toLowerCase();
     return Object.entries(glossary).filter(entry=>entry.join(' ').toLowerCase().includes(query));

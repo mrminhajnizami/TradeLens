@@ -1,4 +1,5 @@
-import { externalUrl } from './sheet-config';
+import { defaultHuntingSheet, sheetTemplate } from './sheet-config';
+import { UrlInput } from './url-input';
 import { Component, DestroyRef, HostListener, computed, effect, inject, input, signal } from '@angular/core';
 import { DatePipe } from '@angular/common';
 import { FormControl, FormRecord, ReactiveFormsModule } from '@angular/forms';
@@ -11,11 +12,10 @@ import { adMetrics, profit, score } from './finance';
 import { download } from './files';
 import { presetValues } from './fee-presets';
 
-@Component({selector:'tl-editor',imports:[DatePipe,ReactiveFormsModule,RouterLink,LucideAngularModule],templateUrl:'./editor.html'})
+@Component({selector:'tl-editor',imports:[DatePipe,ReactiveFormsModule,RouterLink,LucideAngularModule,UrlInput],templateUrl:'./editor.html'})
 export class Editor {
   readonly collection = input.required<string>();
   readonly id = input.required<string>();
-  readonly externalUrl=externalUrl;
   readonly store = inject(Workspace);
   private readonly router = inject(Router);
   private readonly route = inject(ActivatedRoute);
@@ -73,6 +73,16 @@ export class Editor {
         const defaults:Values = {currency:preferences.currency,market:preferences.market,platform:preferences.platform,
           status:this.collection()==='tasks'?'Open':'Draft',targetMargin:preferences.targetMargin};
         const params = this.route.snapshot.queryParamMap;
+        const sheetId=params.get('sheet');
+        const sheet=preferences.huntingSheets.find(item=>item.id===sheetId)??(sheetId==='main'?defaultHuntingSheet:undefined);
+        if(this.id()==='new'&&sheet&&!sheet.archived&&sheetTemplate(sheet.template).collection===this.collection()){
+          defaults['huntingSheetId']=sheet.id;
+          for(const [field,value] of Object.entries(sheet.defaults)){
+            if(value==null)continue;
+            defaults[field]=value;
+            defaults['sheetDefault_'+sheet.id+'_'+field]=JSON.stringify(value);
+          }
+        }
         for (const key of ['product','supplier','item']) if (params.has(key)) defaults[key]=params.get(key);
         const source = cached?.values ?? (found ? {...found.values} : defaults);
         this.baseline=found;
@@ -102,7 +112,12 @@ export class Editor {
           raw['currency']=currency;
         }
       }
-      this.values.set({...previous,...raw});
+      const values={...previous,...raw};
+      for(const key of Object.keys(values).filter(key=>key.startsWith('sheetDefault_'))){
+        const field=key.slice(key.indexOf('_',13)+1);
+        if(raw[field]!==previous[field]&&Object.hasOwn(raw,field))delete values[key];
+      }
+      this.values.set(values);
       this.error.set('');
       clearTimeout(this.timer);
       this.unsaved.set(true);
@@ -115,7 +130,8 @@ export class Editor {
     if(preset) this.form.patchValue(presetValues(preset));
   }
   draftKey() {
-    return 'tradelens-draft:'+this.store.mode()+':'+(this.store.mode()==='cloud'?this.store.identity():this.store.demo()?'demo':'local')+':'+this.collection()+':'+this.id();
+    return 'tradelens-draft:'+this.store.mode()+':'+(this.store.mode()==='cloud'?this.store.identity():this.store.demo()?'demo':'local')+':'+this.collection()+':'+this.id()+
+      (this.id()==='new'&&this.route.snapshot.queryParamMap.get('sheet')?':'+this.route.snapshot.queryParamMap.get('sheet'):'');
   }
   private persistDraft(key:string,values:Values) {
     void this.store.saveDraft(key,{values,revision:this.revision}).then(()=>{

@@ -1,5 +1,5 @@
 import { NgTemplateOutlet } from '@angular/common';
-import { externalUrl } from './sheet-config';
+import { UrlInput } from './url-input';
 import { normalizeHeader } from './hunting-workbook';
 import { Component, computed, effect, inject, input, signal } from '@angular/core';
 import { RouterLink } from '@angular/router';
@@ -15,7 +15,7 @@ import { importSamples } from './import-samples';
 import { download, excel, mappedValues, parseTable, pdf, recordsTable, toCsv, type FileTable } from './files';
 
 const filters = [
-  ['market','Market'],['platform','Marketplace'],['category','Category'],['status','Status'],['client','Client or store'],['tags','Tag'],
+  ['huntingSheetId','Hunting sheet'],['market','Market'],['platform','Marketplace'],['category','Category'],['status','Status'],['client','Client or store'],['tags','Tag'],
   ['minSales','Minimum monthly sales'],['minMargin','Minimum margin (%)'],['maxDelivery','Maximum delivery days'],['minPrice','Minimum price'],
   ['maxPrice','Maximum price'],['minCost','Minimum cost'],['maxCost','Maximum cost'],['minProfit','Minimum profit'],['maxProfit','Maximum profit'],['minRoi','Minimum ROI'],
   ['minScore','Minimum score'],['maxListings','Maximum active listings'],['maxSellers','Maximum sellers'],['minFeedback','Minimum feedback'],['minWatchers','Minimum watchers'],
@@ -28,7 +28,7 @@ const numericFilters:Record<string,[string,'min'|'max']> = {
   minScore:['score','min'],maxListings:['activeListings','max'],maxSellers:['sellers','max'],minFeedback:['feedback','min'],minWatchers:['watchers','min'],
   minSupplierRating:['supplierRating','min'],maxMoq:['moq','max'],minPriceStability:['priceStability','min'],
 };
-@Component({selector:'tl-records',imports:[NgTemplateOutlet,FormsModule,RouterLink,LucideAngularModule,Plot],templateUrl:'./records.html'})
+@Component({selector:'tl-records',imports:[NgTemplateOutlet,FormsModule,RouterLink,LucideAngularModule,Plot,UrlInput],templateUrl:'./records.html'})
 export class Records {
   readonly collection = input.required<string>();
   readonly store = inject(Workspace);
@@ -51,9 +51,10 @@ export class Records {
   readonly importErrors = signal<string[]>([]);
   readonly columns = computed(()=>this.store.prefs().columns[this.collection()] ?? this.schema().columns);
   readonly presets = computed(()=>Object.keys(this.store.prefs().presets).filter(key=>key.startsWith(this.collection()+':')));
-  readonly availableFilters = computed(()=>['products','research'].includes(this.collection()) ? filters :
+  readonly availableFilters = computed(()=>['products','research'].includes(this.collection()) ? filters.filter(([key])=>key!=='huntingSheetId'||this.collection()==='products') :
     filters.filter(([key])=>['market','platform','category','status','client','tags'].includes(key) && this.fields().some(field=>field.key===key)));
-  readonly externalUrl=externalUrl;
+
+  mainSheetName(){return this.store.prefs().huntingSheets.find(sheet=>sheet.id==='main')?.name??'eBay Product Hunting';}
   isUrlField(key:string){return this.fields().some(field=>field.key===key&&field.kind==='url');}
   readonly fields = computed(()=>[...new Map(allFields(this.collection()).map(field=>[field.key,field])).values()]);
   readonly source = computed(()=>this.store.entries(this.collection()));
@@ -171,6 +172,7 @@ export class Records {
       const actual=number(this.raw(row,field));
       return actual!=null && (range==='min'?actual>=Number(value):actual<=Number(value));
     }
+    if(key==='huntingSheetId') return (row.values[key]??'main')===value;
     if(key==='product' || key==='supplier') return row.values[key]===value;
     if(key==='missing') return row.values[value]==null || row.values[value]==='';
     if(key==='dateFrom') return enumValue(row.values['date'],row.created.slice(0,10))>=value;

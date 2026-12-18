@@ -1,4 +1,4 @@
-@if (welcome()) {
+@if (path()!=='/login' && welcome()) {
   <div class="welcome-screen" aria-hidden="true">
     <div class="welcome-brand">
       <img src="brand.svg" alt="" width="60" height="60">
@@ -6,8 +6,11 @@
     </div>
   </div>
 }
-<a class="skip-link" href="#main" (click)="$event.preventDefault();main.focus()">Skip to content</a>
-<div class="shell" [class.shell-collapsed]="collapsed()">
+@if(path()!=='/login'){
+  <a class="skip-link" href="#main" (click)="skipToMain($event)">Skip to content</a>
+}
+<div class="shell" [class.shell-collapsed]="collapsed()" [class.auth-shell]="path()==='/login'">
+  @if(path()!=='/login'){
   @if (drawer()) {<button class="drawer-backdrop" aria-label="Close navigation" (click)="drawer.set(false)"></button>}
   <aside class="sidebar" [class.drawer-open]="drawer()" id="main-navigation">
     <div class="brand-row">
@@ -59,7 +62,9 @@
     </nav>
     <div class="sidebar-foot nav-copy"><span class="workspace-dot"></span>{{store.mode() === 'cloud' ? 'Cloud workspace' : 'Local workspace'}}</div>
   </aside>
+  }
   <div class="shell-content">
+    @if(path()!=='/login'){
     <header class="topbar">
       <button type="button" class="icon-button mobile-menu" aria-label="Open navigation" [attr.aria-expanded]="drawer()" (click)="toggleSidebar()"><lucide-icon name="menu"></lucide-icon></button>
       <button class="global-search" type="button" (click)="open('search')" aria-label="Search products, suppliers, orders, and notes">
@@ -79,13 +84,15 @@
         </a>
       </div>
     </header>
-    <main #main id="main" tabindex="-1" class="main-content">
-      @if (store.demo() && !active('dashboard')) {<div class="demo-banner"><span><strong>Demo mode</strong> · Sample records</span><button type="button" class="text-button" (click)="store.setDemo(false).catch(store.notify.bind(store))">Exit demo</button></div>}
+    }
+    <div id="main" tabindex="-1" [class.main-content]="path()!=='/login'" [attr.role]="path()==='/login'?null:'main'">
+      @if (path()!=='/login' && store.demo() && !active('dashboard')) {<div class="demo-banner"><span><strong>Demo mode</strong> · Sample records</span><button type="button" class="text-button" (click)="store.setDemo(false).catch(store.notify.bind(store))">Exit demo</button></div>}
       <router-outlet></router-outlet>
-    </main>
+    </div>
   </div>
 </div>
 @if (store.message(); as message) {<div class="toast" [class.error-text]="message.error" role="status"><lucide-icon [name]="message.error?'shield-alert':'circle-check'" size="20"></lucide-icon>{{message.text}}<button class="icon-button" aria-label="Dismiss" (click)="store.message.set(null)"><lucide-icon name="x" size="17"></lucide-icon></button></div>}
+@if(path()!=='/login'){
 <dialog class="workspace-dialog" #dialog (click)="backdrop($event)" aria-labelledby="panel-title">
   <div class="dialog-content">
     <header class="dialog-heading">
@@ -107,3 +114,4 @@
     }
   </div>
 </dialog>
+}

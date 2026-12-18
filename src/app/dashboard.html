@@ -14,6 +14,9 @@
       </article>
     }
   </div>
+  <p class="muted">{{attention().researching}} undergoing research · {{attention().complete}} fully researched · {{attention().awaiting}} awaiting supplier validation
+    @if(attention().review){ · <a routerLink="/products">Review costs for {{attention().review}} {{attention().review===1?'estimate':'estimates'}}</a>}
+  </p>
   <div class="dashboard-charts">
     <section class="surface chart-card activity-card">
       <header class="card-heading"><h2><lucide-icon name="chart-line" size="21"></lucide-icon> Product Research Activity</h2>
@@ -21,8 +24,8 @@
           @for (period of periodOptions;track period) {<option>{{period}}</option>}
         </select>
       </header>
-      <tl-chart [labels]="activity().labels" [series]="activity().series" [summary]="activity().summary" />
-      <div class="legend chart-legend"><span><i class="legend-dot researched"></i>Products Researched</span><span><i class="legend-dot approved"></i>Approved Products</span></div>
+      <tl-chart [countAxis]="true" [labels]="activity().labels" [series]="activity().series" [summary]="activity().summary" />
+      <div class="legend chart-legend"><span><i class="legend-dot researched"></i>Products Hunted</span><span><i class="legend-dot approved"></i>Currently Approved</span></div>
     </section>
     <section class="surface chart-card status-card">
       <header class="card-heading"><h2><lucide-icon name="arrow-up-right" size="21"></lucide-icon> Product Status</h2></header>
@@ -40,7 +43,7 @@
     </section>
     <section class="surface chart-card market-card">
       <header class="card-heading"><h2><lucide-icon name="chart-no-axes-column-increasing" size="21"></lucide-icon> Target Markets</h2></header>
-      <tl-chart kind="bar" [labels]="marketLabels()" [series]="marketSeries()" [colors]="marketPalette()" [summary]="marketSummary()" />
+      <tl-chart kind="bar" [countAxis]="true" [labels]="marketLabels()" [series]="marketSeries()" [colors]="marketPalette()" [summary]="marketSummary()" />
       @if (!marketRows().length) {<span class="chart-empty">No market records yet</span>}
     </section>
   </div>
@@ -65,7 +68,7 @@
         </tr></thead>
         <tbody>
           @for (row of visible();track row.id) {
-            @let values = row.values; @let quote = net(row); @let current = display(values['status'],'Draft'); @let rating = points(row);
+            @let values = row.values; @let quote = net(row); @let current = display(values['status'],'Draft'); @let decision = decisions().get(row.id);
             <tr>
               <th scope="row"><a class="product-link" [routerLink]="['/products',row.id]">
                 @if (values['image']) {<img class="thumbnail" [src]="productImage(values['image'])" alt="" width="42" height="34" loading="lazy">}
@@ -74,9 +77,9 @@
               </th>
               <td><span class="market-cell"><span class="flag" aria-hidden="true">{{flag[display(values['market'])]}}</span>{{display(values['market'],'Not provided')}}</span></td>
               <td>{{amount(numeric(values['price']),values['currency'])}}</td><td>{{amount(numeric(values['cost']),values['currency'])}}</td>
-              <td>@if (quote) {<span class="pill" [class.positive]="quote.unit>=0" [class.negative]="quote.unit<0">{{amount(quote.unit,values['currency'])}}</span>} @else {—}</td>
-              <td>@if (quote?.margin != null) {<span class="pill" [class.positive]="quote!.margin!>=0" [class.negative]="quote!.margin!<0">{{quote!.margin!.toFixed(1)}}%</span>} @else {—}</td>
-              <td>{{values['sales'] ?? '—'}}</td><td>@if (rating !== null) {<span class="pill" [class.positive]="rating>=80" [class.warning]="rating<80">{{rating}}</span>} @else {—}</td>
+              <td>@if (quote) {<span class="pill" [class.positive]="quote.unit>0 && decision?.costingComplete && !decision?.lowMargin" [class.warning]="quote.unit>=0 && (!decision?.costingComplete || decision?.lowMargin)" [class.negative]="quote.unit<0">{{amount(quote.unit,values['currency'])}}</span> @if(!decision?.costingComplete){<small class="muted">Preliminary</small>}} @else {—}</td>
+              <td>@if (quote?.margin != null) {<span class="pill" [class.positive]="quote!.margin!>0 && decision?.costingComplete && !decision?.lowMargin" [class.warning]="quote!.margin!>=0 && (!decision?.costingComplete || decision?.lowMargin)" [class.negative]="quote!.margin!<0">{{quote!.margin!.toFixed(1)}}%</span>} @else {—}</td>
+              <td>{{sales(values) ?? '—'}}</td><td>@if (decision; as evidence) {<span class="pill" [class.warning]="evidence.quality.coverage<100">{{qualityLabel(evidence.quality)}}</span>} @else {—}</td>
               <td><span class="pill" [class.positive]="current==='Approved'" [class.info]="current==='Researching'" [class.negative]="current==='Rejected'">
                 @if (current==='Approved') {<lucide-icon name="check" size="13"></lucide-icon>} @else if (current==='Researching') {<lucide-icon name="circle-help" size="13"></lucide-icon>}{{current}}
               </span></td>

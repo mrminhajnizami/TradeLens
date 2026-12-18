@@ -3,6 +3,7 @@ import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
 import { LucideAngularModule } from 'lucide-angular';
 import { number, amount, createEntry, currencies, currencyFor, enumValue, type Entry, type Value, type Values } from './model';
+import { costsReviewed } from './decision';
 import { profit } from './finance';
 import { download, toCsv } from './files';
 import { classifyFee, columnValue, emptyCell, exportHuntingFile, normalizeHeader, readHuntingWorkbook, suggestColumn, workbookProductName, worksheetMarket, type IncomingTab } from './hunting-workbook';
@@ -94,7 +95,7 @@ export class HuntingSheet {
   readonly allColumns=computed(()=>{
     const columns=this.sheet().columns;
     return [...columns,...templateColumns(this.sheet().template).filter(column=>
-      ['targetMargin','targetPrice'].includes(column.key)&&!columns.some(current=>current.key===column.key)
+      ['targetMargin','targetPrice','minimumProfitPrice','costingReviewed','sales','last30','soldListings'].includes(column.key)&&!columns.some(current=>current.key===column.key)
     ).map(column=>({...column,hidden:true}))];
   });
   readonly columns=computed(()=>[
@@ -729,7 +730,12 @@ export class HuntingSheet {
       roi:'Profit divided by the selected invested cost, expressed as a percentage.',
       breakEven:'Minimum listing price required to cover the estimated costs.',
       targetPrice:'Listing price required to reach the target profit margin.',
+      minimumProfitPrice:'Lowest price in increments of 0.01 with positive estimated profit.',
     } as Record<string,string>)[key]??'';
+  }
+  costingHint(column:SheetColumn,values:Values,result:ReturnType<typeof profit>) {
+    const hint=this.metricHint(column.key);
+    return result&&!column.formula?hint+' '+(costsReviewed(values,result)?'Costs reviewed.':'Preliminary estimate. Review applicable costs.') : hint;
   }
   metric(column:SheetColumn,values:Values,result:ReturnType<typeof profit>):number|null {
     if(column.formula){
@@ -750,6 +756,7 @@ export class HuntingSheet {
       case 'roi':return result.roi;
       case 'breakEven':return result.breakEven;
       case 'targetPrice':return result.targetPrice;
+      case 'minimumProfitPrice':return result.minimumProfitPrice;
       default:return null;
     }
   }

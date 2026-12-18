@@ -26,7 +26,7 @@ export const routes:Routes = [
     {path:collection+'/new',data:{collection,id:'new'},canDeactivate:[(editor:Editor)=>editor.canLeave()],title:'New '+schemas[collection].singular+' | TradeLens',loadComponent:()=>import('./editor').then(m=>m.Editor)},
     {path:collection+'/:id',data:{collection},canDeactivate:[(editor:Editor)=>editor.canLeave()],title:schemas[collection].title+' | TradeLens',loadComponent:()=>import('./editor').then(m=>m.Editor)},
   ]),
-  ...['calculator','product-comparison','supplier-comparison','market-comparison','business-model-comparison','sales','reports'].map(view => (
+  ...['calculator','product-comparison','supplier-comparison','competitor-comparison','market-comparison','business-model-comparison','sales','reports'].map(view => (
     {path:view,data:{view},loadComponent:()=>import('./analysis').then(m=>m.Analysis)}
   )),
   {path:'**',redirectTo:'dashboard'},

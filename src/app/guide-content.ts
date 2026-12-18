@@ -18,11 +18,16 @@ export const guideSections:GuideSection[]=[
       'Use the local workspace to keep records in this browser. Export a JSON backup in Settings before clearing browser data or moving to another device.',
       'If cloud access is configured, select Create an account, verify your email, and sign in. Use the same account on other devices. Settings shows the time of the last successful cloud synchronization.',
       'To copy local records into your account, export a backup first. Open the cloud workspace, select Preview local records in Settings, check the counts, and confirm. Keep the original browser records until you verify the copy.',
-      'The dashboard summarizes activity. Use the sidebar for individual modules and the theme icon to switch between light, dark, and system appearance. Set your usual currency and target market under Settings.',
+      'Use the sidebar for individual modules and the theme icon to switch between light, dark, and system appearance. Set your usual currency and target market under Settings.',
       'TradeLens tracks the information you enter. It does not connect to a store automatically, retrieve marketplace sales, or publish listings.',
     ],'settings'),
   ]},
   {title:'Product hunting and sourcing',topics:[
+    topic('dashboard','Dashboard and next actions',[
+      'Choose a date range to see products added in that period. Products Hunted includes drafts. The activity chart uses the date each product was added and its current approval status.',
+      'The status chart distinguishes drafts, research, approvals, rejections and listed products. The summary above it highlights products with at least one complete catalog or market assessment and products that need supplier checks.',
+      'A preliminary profit uses the costs entered so far. Follow the cost review link when shipping, marketplace fees or other expenses still need checking.',
+    ]),
     topic('hunting-sheet','Hunt for products',[
       'Select New sheet, enter a name such as eBay Australia, choose the template, and select Create sheet. The new sheet starts empty. Add your research with Add row or Import.',
       'For a worked example, add an adjustable laptop stand. Enter your supplier URL under Source link and your listing URL under eBay / listing link. The arrow opens the full URL in another tab. The copy icon copies the URL.',
@@ -39,15 +44,22 @@ export const guideSections:GuideSection[]=[
     ]),
     topic('research','Product Research',[
       'Add a research record and link it to a product. Create separate records for countries or platforms with different assumptions.',
-      'Enter dated sales, active listings, watchers, and source evidence. Recent sales show momentum. Lifetime sales provide context. Compare like-for-like time windows.',
+      'Select a saved product, then choose Fill blanks from product. Reusable prices and fees copy when market, marketplace, and currency match. Record separate evidence for each market.',
+      'Record units sold, active listings, a source, observation dates, and whether the evidence was verified or estimated. Use marketplace reports or manually observed listings. Keep sold search results separate from units sold.',
+      'In a sample of 120 units sold in 30 days and 40 active listings, the sales-to-listings ratio is 3.0. Use the same search and period. A record of zero sales is evidence. Leave an unobserved count blank.',
+      'The quality score uses the assessed factors and their weights. Demand, profit margin, supplier rating and price stability earn points toward configured targets. Fewer active listings and shorter delivery are favored against their targets. Review factor targets in Settings.',
+      'Completeness combines scoring coverage (half) with five checks (10 points each) for costing, supplier validation, compliance, risk and dated demand evidence. A provisional 100 can have only 25% of scoring weight assessed. Follow the verdict and next action before deciding.',
+      'Record your confidence separately from the quality score. Verify the supplier, applicable costs and compliance before approval.',
       'Generic and unbranded items have no consumer-facing brand. White-label items can carry a seller’s brand. Check authorization before listing branded items.',
     ]),
     topic('competitors','Competitor Analysis',[
       'Add a competitor record with the seller store URL, listing URL, market, asking price, and shipping details.',
-      'Record recent sales, feedback and active listings at the same observation date. A high seller count with weak recent sales can indicate saturation.',
+      'Record sales, feedback, account registration, return terms and active listings from the seller’s publicly visible listing or store. Use a consistent observation period.',
+      'The delivered price adds item price to customer-paid shipping. Use Compare competitors to review price, delivery, seller age and terms for the same product.',
     ]),
     topic('suppliers','Suppliers',[
       'Add the supplier name, website, verification status, stock, quote and lead time. Record the minimum order quantity and any wholesale authorization.',
+      'Check the supplier’s profile and ask about tracking, commercial invoices, authorization and return terms. Store age comes from the recorded opening date. Review the five documented checks and enter your own reliability rating.',
       'Use a regular supplier price in your estimate. Record a welcome deal separately so a one-time discount does not make restocking appear cheaper.',
     ]),
     topic('quotes','Supplier Quotations',[
@@ -60,7 +72,8 @@ export const guideSections:GuideSection[]=[
       'Link the risk to a product and record the evidence, severity, mitigation and verification date. Resolve critical risk or failed compliance before approval.',
     ]),
     topic('product-comparison','Product Comparison',[
-      'Select a product with at least two related research records. Pick the display currency, add manual exchange rates when needed, and turn on Differences only to focus on changed assumptions.',
+      'Select two or more saved products. Review profit, demand, supplier evidence and the research verdict alongside completeness. Use Market Comparison when comparing several research records for one product.',
+      'Best available highlights individual comparable metrics. Review the assumptions and missing evidence before choosing a product.',
     ]),
     topic('market-comparison','Market Comparison',[
       'Record research for at least two target markets. Compare demand, competition, costs, and projected margins in a common currency using dated rates.',
@@ -78,7 +91,8 @@ export const guideSections:GuideSection[]=[
       'Enter a sale price, supplier cost and currency. Add delivery, packaging, fixed marketplace and payment charges, and customs or tax costs when applicable.',
       'Landed cost is the supplier cost plus supplier shipping and taxes or duties. A 10% marketplace fee on a 25 sale is 2.50, plus any fixed marketplace fee. A total-fee override replaces the marketplace percentage and fixed fee.',
       'Advertising cost uses the entered percentage and any fixed amount. An acquisition cost override replaces those advertising entries. Set the fee base to item price or total revenue as applicable.',
-      'Estimated profit is revenue minus all costs. Margin divides profit by revenue. ROI divides profit by the selected investment base. Break-even is the sale price that covers costs. Target price is the price that achieves your chosen margin.',
+      'Estimated profit is revenue minus all entered costs. Margin divides profit by revenue. ROI divides profit by the selected investment base. Break-even covers estimated costs and minimum profitable price is the first price above zero profit. Target price reaches your margin goal.',
+      'In Product Research or Advanced Research, enter shipping and marketplace fees explicitly, including zero when verified. Check the cost review field after reviewing applicable costs.',
       'For an item sold at 25, sourcing at 12, with a 10% marketplace fee and 4% advertising, profit is 9.50 and margin is 38%. If the sourcing cost rises to 24, the same sale loses 2.50. Recheck your fees before deciding.',
       'Marketplace and payment fees vary by country, account, and category. Use rates verified for the transaction. Historical orders keep their own recorded fees.',
     ]),

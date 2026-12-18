@@ -54,6 +54,9 @@
             }
             }
           }
+          @if(index===0 && canUseProductDetails()){
+            <div class="field wide"><div><button class="button compact" type="button" (click)="useProductDetails()">Fill blanks from product</button></div></div>
+          }
         </div>
       </details>
     }
@@ -69,20 +72,53 @@
     @if (['products','research','orders','price-history'].includes(collection())) {
       <section class="surface subpanel"><h2><lucide-icon name="calculator" size="19"></lucide-icon> Estimated profit</h2>
       @if (calculation();as result) {
+        @if(['products','research'].includes(collection())){
+          <p class="muted">{{decision().costingComplete?'Costs reviewed':'Preliminary estimate · Review all costs in Financial research'}}</p>
+        }
         <dl class="metrics-list"><dt>Profit per unit</dt><dd>{{amount(result.unit,values()['currency'])}}</dd><dt>Net profit</dt><dd>{{amount(result.net,values()['currency'])}}</dd>
         <dt>Margin</dt><dd>{{result.margin===null?'Not evaluated':result.margin.toFixed(1)+'%'}}</dd><dt>ROI</dt><dd>{{result.roi===null?'Not evaluated':result.roi.toFixed(1)+'%'}}</dd>
-        <dt>Break-even price</dt><dd>{{amount(result.breakEven,values()['currency'])}}</dd></dl>
+        <dt>Break-even price</dt><dd>{{amount(result.breakEven,values()['currency'])}}</dd>
+          <dt>Minimum profitable price</dt><dd>{{amount(result.minimumProfitPrice,values()['currency'])}}</dd>
+          <dt>Target-margin price</dt><dd>{{amount(result.targetPrice,values()['currency'])}}</dd></dl>
       } @else {<p class="muted">Enter a selling price and a supplier cost to calculate an estimate.</p>}
       </section>
     }
     @if (collection()==='products' || collection()==='research') {
       <section class="surface subpanel"><h2><lucide-icon name="chart-no-axes-column-increasing" size="19"></lucide-icon> Research score</h2>
-        <div class="score-heading">{{rating().value===null?'Not evaluated':rating().value+' / 100'}}</div>
-        @if (rating().coverage<100) {<p class="muted">Provisional · {{rating().coverage}}% of scoring weight evaluated</p>}
+        <div class="score-heading">{{qualityLabel(rating())}}</div>
+        <dl class="metrics-list"><dt>Scoring weight evaluated</dt><dd>{{rating().coverage}}%</dd>
+          <dt>Research completeness</dt><dd>{{decision().completeness}}%</dd>
+          <dt>Evidence confidence</dt><dd>{{decision().confidence}}</dd>
+          <dt>Sales per active listing</dt><dd>{{decision().demandRatio?.toFixed(2) ?? 'Not evaluated'}}</dd>
+          <dt>Demand trend</dt><dd>{{text(values()['trend'],'Not recorded')}}</dd></dl>
+        <h3>{{decision().verdict}}</h3><p>{{decision().action}}</p>
+        @if(decision().missing.length){<p class="muted">Still needed · {{decision().missing.join(', ')}}</p>}
         @if (rating().blocked) {<p class="form-error">Approval blocked by a critical risk or failed compliance.</p>}
-        <dl class="metrics-list">@for (item of rating().breakdown;track item.key) {<dt>{{item.label}}</dt><dd>{{item.points===null?'Missing':item.points.toFixed(0)+' / '+item.weight}}</dd>}</dl>
+        <dl class="metrics-list">@for (item of rating().breakdown;track item.key) {<dt>{{item.label}} <small>(weight {{item.weight}})</small></dt><dd>{{item.points===null?'Missing':item.points.toFixed(1)+' / '+item.weight}}</dd>}</dl>
         <p class="muted">Internal research heuristic. Assessment depends on the evidence you enter.</p>
       </section>
+    }
+    @if(collection()==='suppliers'){
+      @let evidence=supplierEvidence();
+      <section class="surface subpanel"><h2>Supplier evidence</h2>
+        <dl class="metrics-list"><dt>Store age</dt><dd>{{evidence.age===null?'Not provided':evidence.age+' months'}}</dd>
+          <dt>Reliability rating (manual)</dt><dd>{{evidence.rating ?? 'Not recorded'}}</dd>
+          <dt>Verification</dt><dd>{{evidence.verification}}</dd>
+          <dt>Checks documented</dt><dd>{{evidence.documented}} / {{evidence.total}}</dd></dl>
+        @if(evidence.missing.length){<p class="muted">Check next · {{evidence.missing.join(', ')}}</p>}
+      </section>
+    }
+    @if(collection()==='competitors'){
+      @let evidence=competitorEvidence();
+      <section class="surface subpanel"><h2>Competitor observations</h2>
+        <dl class="metrics-list"><dt>Price with shipping</dt><dd>{{amount(evidence.delivered,values()['currency'])}}</dd>
+          <dt>Seller account age</dt><dd>{{evidence.age===null?'Not provided':evidence.age+' months'}}</dd>
+          <dt>Recent sales observed</dt><dd>{{evidence.sales ?? 'Not provided'}}</dd></dl>
+        <p class="muted">Compare listings in the same currency and use the same sales observation period.</p>
+      </section>
+    }
+    @if(row() && ['products','research'].includes(collection())){
+      <a class="button" routerLink="/calculator" [queryParams]="{fromRecord:id()}">Open saved costs in Profit Calculator</a>
     }
     @if (collection()==='products' && row()) {
       <section class="surface subpanel"><h2>Related research</h2>

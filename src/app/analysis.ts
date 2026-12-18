@@ -7,26 +7,32 @@ import { Workspace } from './workspace';
 import { Plot, type Series } from './chart';
 import { amount, currencies, dateOnly, enumValue, markets, number, type Entry, type Values } from './model';
 import { financialFields, schemas } from './schema';
-import { profit, score } from './finance';
+import { profit } from './finance';
+import { competitorAssessment, monthlySales, qualityLabel, supplierAssessment } from './decision';
 import { presetValues } from './fee-presets';
 import { salesByCurrency } from './sales';
 import { download, excel, pdf, recordsTable, toCsv } from './files';
 
-const titles:Record<string,string> = {calculator:'Profit Calculator','product-comparison':'Product Comparison','supplier-comparison':'Supplier Comparison','market-comparison':'Market Comparison','business-model-comparison':'Business Model Comparison',sales:'Sales Analytics',reports:'Reports'};
+const titles:Record<string,string> = {calculator:'Profit Calculator','product-comparison':'Product Comparison','supplier-comparison':'Supplier Comparison','market-comparison':'Market Comparison','business-model-comparison':'Business Model Comparison','competitor-comparison':'Competitor Comparison',sales:'Sales Analytics',reports:'Reports'};
 const compare:Record<string,string[][]> = {
   'product-comparison':[['market','Target market'],['currency','Currency'],['price','Selling price'],['cost','Supplier cost'],['sales','Monthly sales'],
     ['unit','Profit per unit'],['margin','Margin (%)'],['roi','ROI (%)'],['activeListings','Active listings'],['supplierRating','Supplier reliability'],['delivery','Delivery days'],
-    ['trend','Demand trend'],['priceStability','Price stability'],['risk','Risk'],['score','Product score'],['compliance','Compliance']],
+    ['trend','Demand trend'],['priceStability','Price stability'],['risk','Risk'],['score','Product score'],['compliance','Compliance'],['completeness','Research completeness'],['costing','Costing'],['verdict','Assessment']],
   'market-comparison':[['platform','Marketplace'],['market','Target market'],['currency','Original currency'],['price','Selling price'],['converted','Converted selling price'],
     ['sales','Recent sales'],['activeListings','Active listings'],['cost','Supplier cost'],['shipping','Shipping'],['delivery','Delivery days'],['unit','Estimated profit per unit'],
-    ['margin','Margin (%)'],['tax','Taxes and duties'],['regulation','Regulatory risk'],['confidence','Research confidence']],
+    ['margin','Margin (%)'],['roi','ROI (%)'],['tax','Taxes and duties'],['regulation','Regulatory risk'],['confidence','Research confidence'],
+    ['supplierRating','Supplier reliability'],['trend','Demand trend'],['priceStability','Price stability'],['risk','Risk'],['compliance','Compliance'],
+    ['completeness','Research completeness'],['costing','Costing'],['verdict','Assessment']],
   'business-model-comparison':[['model','Business model'],['investment','Initial investment'],['currency','Currency'],
     ['inventory','Inventory ownership'],['fulfillment','Fulfillment responsibility'],['agreement','Supplier agreement'],['moq','Minimum order quantity'],
     ['storage','Storage cost'],['shipping','Shipping cost'],['expectedMargin','Expected margin (%)'],['complexity','Operational complexity'],
     ['risk','Risk'],['compliance','Compliance'],['requirements','Compliance requirements']],
   'supplier-comparison':[['currency','Currency'],['cost','Supplier cost'],['shipping','Shipping'],['landed','Landed cost'],['moq','Minimum order quantity'],['discounts','Bulk pricing'],
     ['rating','Rating'],['feedback','Positive feedback (%)'],['delivery','Delivery days'],['handling','Handling days'],['stability','Price stability'],
-    ['quality','Product quality'],['sample','Sample verification'],['agreement','Agreement status'],['returnPolicy','Return policy'],['verification','Supplier verification'],['unit','Estimated quote profit / unit']],
+    ['quality','Product quality'],['sample','Sample verification'],['agreement','Agreement status'],['returnPolicy','Return policy'],['verification','Supplier verification'],['age','Store age'],['unit','Estimated quote profit / unit']],
+  'competitor-comparison':[['market','Target market'],['platform','Marketplace'],['currency','Currency'],['price','Selling price'],['shipping','Customer shipping'],
+    ['delivered','Price with shipping'],['sales','Recent sales'],['lifetime','Lifetime sales'],['feedback','Positive feedback (%)'],['age','Seller account age'],
+    ['delivery','Delivery days'],['returnPolicy','Return policy'],['activeListings','Active listings'],['specifications','Product specifications'],['date','Observation date']],
 };
 const reports = Object.entries(schemas).map(([key,schema])=>[key,schema.title]);
 const scenarios = [
@@ -68,7 +74,7 @@ export class Analysis {
   });
   readonly volumes = computed(()=>[10,50,100,300].map(quantity=>({quantity,net:profit({...this.form(),quantity})?.net??null})));
   readonly comparisonCollection = computed(()=>({
-    'supplier-comparison':'suppliers','market-comparison':'research','business-model-comparison':'business-models',
+    'supplier-comparison':'suppliers','market-comparison':'research','business-model-comparison':'business-models','competitor-comparison':'competitors',
   } as Record<string,string>)[this.view()]??'products');
   readonly selected = signal<string[]>([]);
   readonly compareProduct = signal('');
@@ -81,19 +87,33 @@ export class Analysis {
   readonly market = signal('');
   readonly client = signal('');
   readonly reportOptions = reports;
-  readonly comparisonRecords = computed(()=>this.store.entries(this.comparisonCollection()).filter(row=>row.values['status']!=='Archived' &&
-    (!['market-comparison','business-model-comparison'].includes(this.view())||!this.compareProduct()||row.values['product']===this.compareProduct())));
+  readonly comparisonRecords = computed(()=>{
+    const product=this.compareProduct();
+    const collection=this.view()==='supplier-comparison'&&product?'quotes':this.comparisonCollection();
+    return this.store.entries(collection).filter(row=>row.values['status']!=='Archived'&&(!product||row.values['product']===product));
+  });
   readonly available = computed(()=>this.comparisonRecords().filter(row=>!this.search()||enumValue(row.values['name']).toLowerCase().includes(this.search().toLowerCase())));
   readonly selectedRows = computed(()=>{
     const rows=this.comparisonRecords();
-    return this.view()==='market-comparison' && this.compareProduct() && !this.selected().length?rows.slice(0,5):rows.filter(row=>this.selected().includes(row.id));
+    return rows.filter(row=>this.selected().includes(row.id));
   });
   readonly comparisons = computed(()=>(compare[this.view()]??[]).map(([key,label])=> {
     const values=this.selectedRows().map(row=>this.compareValue(row,key));
-    return {key,label,values};
+    return {key,label,values,best:this.bestValues(key)};
   }).filter(row=>!this.differences()||new Set(row.values).size>1));
   readonly reportRows = computed(()=>this.store.entries(this.reportCollection()).filter(row=>this.within(row)));
-  readonly reportColumns = computed(()=>schemas[this.reportCollection()].columns);
+  readonly reportColumns = computed(()=>[...schemas[this.reportCollection()].columns,
+    ...(['products','research'].includes(this.reportCollection())?['Estimated profit / unit','Costing','Research completeness','Assessment']:[])]);
+  readonly reportData = computed(()=>{
+    const rows=this.reportRows();
+    const fields=schemas[this.reportCollection()].columns;
+    const table=recordsTable(rows,fields);
+    if(fields.length===this.reportColumns().length)return table;
+    return table.map((cells,index)=>{
+      const row=rows[index], assessment=this.assess(row);
+      return [...cells,amount(assessment.estimate?.unit??null,row.values['currency']),this.costingText(assessment),assessment.completeness+'%',assessment.verdict];
+    });
+  });
   readonly salesOrders = computed(()=>this.store.entries('orders').filter(row=>this.within(row)));
   readonly salesExpenses = computed(()=>{
     const orderIndex = new Map(this.store.entries('orders').map(order=>[order.id,order.values]));
@@ -142,13 +162,23 @@ export class Analysis {
         for(const field of [...this.fields.map(field=>field.key),'currency']) {
           if(saved && Object.hasOwn(saved,field)) values[field]=saved[field];
         }
+        const source=this.route.snapshot.queryParamMap.get('fromRecord');
+        const record=['products','research'].flatMap(key=>this.store.entries(key)).find(row=>row.id===source);
+        if(record){
+          for(const field of [...this.fields.map(field=>field.key),'currency']){
+            if(record.values[field]!==undefined)values[field]=record.values[field];
+            else if(!['currency','quantity','targetMargin','feeBase'].includes(field))delete values[field];
+          }
+        }
         this.form.set(values);
         this.scenarioInputs.set(Object.fromEntries(scenarios.map(([field,,value])=>[field,Number(saved?.['scenario.'+field]??value)])));
       }
       if(view.endsWith('-comparison')){
         const ids=this.route.snapshot.queryParamMap.get('ids')??String(saved?.['selected']??'');
         this.selected.set(ids?ids.split(',').slice(0,5):[]);
-        this.compareProduct.set(String(saved?.['product']??''));
+        const product=this.route.snapshot.queryParamMap.get('product')??String(saved?.['product']??'');
+        this.compareProduct.set(product);
+        if(product&&!ids)this.selectRelated();
         this.targetCurrency.set(String(saved?.['currency']??'USD'));
         this.differences.set(saved?.['differences']===true);
       }
@@ -191,8 +221,11 @@ export class Analysis {
   }
   selectProduct(id:string){
     this.compareProduct.set(id);
-    this.selected.set([]);
+    this.selectRelated();
     this.saveAnalysis();
+  }
+  private selectRelated(){
+    this.selected.set(this.compareProduct()?this.comparisonRecords().slice(0,5).map(row=>row.id):[]);
   }
   selectCurrency(currency:string){
     this.targetCurrency.set(currency);
@@ -213,28 +246,89 @@ export class Analysis {
     const percent=(number:number|null)=>number==null?'Not evaluated':number.toFixed(2)+'%';
     return [['Revenue',amount(result.revenue,currency)],['Total cost',amount(result.totalCost,currency)],['Invested cost',amount(result.invested,currency)],
       ['Net profit',amount(result.net,currency)],['Profit per unit',amount(result.unit,currency)],['Profit margin',percent(result.margin)],['ROI',percent(result.roi)],
-      ['Break-even price',amount(result.breakEven,currency)],['Target-margin price',amount(result.targetPrice,currency)],['Maximum sourcing cost',amount(result.maxCost,currency)]];
+      ['Break-even price',amount(result.breakEven,currency)],['Minimum profitable price',amount(result.minimumProfitPrice,currency)],['Target-margin price',amount(result.targetPrice,currency)],['Maximum sourcing cost',amount(result.maxCost,currency)]];
+  }
+  private assess(row:Entry){
+    return this.store.assessResearch(row.values,row.collection==='products'?row.id:undefined);
+  }
+  private costingText(assessment:ReturnType<Workspace['assessResearch']>){
+    return assessment.estimate?(assessment.costingComplete?'Costs reviewed':'Preliminary estimate'):'Not evaluated';
+  }
+  private supplierValues(row:Entry):Values{
+    if(row.collection!=='quotes')return row.values;
+    const supplier=this.store.entries('suppliers').find(item=>item.id===row.values['supplier']);
+    return {...supplier?.values,...row.values,currency:row.values['currency']??null,cost:row.values['cost']??null,shipping:row.values['shipping']??null};
+  }
+  private rate(row:Entry){
+    const currency=row.values['currency'];
+    if(!currency)return null;
+    if(currency===this.targetCurrency())return {multiplier:1,date:''};
+    const asOf=enumValue(row.values['date'],row.created.slice(0,10));
+    const rate=this.store.entries('exchange-rates').filter(item=>item.values['currency']===currency&&item.values['target']===this.targetCurrency()&&
+      !!item.values['date']&&enumValue(item.values['date'])<=asOf&&(number(item.values['rate'])??0)>0)
+      .sort((a,b)=>enumValue(b.values['date']).localeCompare(enumValue(a.values['date'])))[0];
+    return rate?{multiplier:Number(rate.values['rate']),date:enumValue(rate.values['date'])}:null;
+  }
+  private bestValues(key:string){
+    const rows=this.selectedRows();
+    if(rows.length<2)return [];
+    const research=['product-comparison','market-comparison'].includes(this.view());
+    const monetary=['unit','delivered','landed','converted'].includes(key);
+    if(monetary&&key!=='converted'&&(!rows[0].values['currency']||rows.some(row=>row.values['currency']!==rows[0].values['currency'])))return [];
+    const values=rows.map(row=>{
+      const data=this.supplierValues(row);
+      if(key==='converted'){
+        const rate=this.rate(row), price=number(data['price']);
+        return rate&&price!==null?new Decimal(price).times(rate.multiplier).toNumber():null;
+      }
+      if(key==='delivered')return competitorAssessment(data).delivered;
+      if(key==='landed'){
+        const cost=number(data['cost']), shipping=number(data['shipping']);
+        return cost!==null&&shipping!==null?new Decimal(cost).plus(shipping).toNumber():null;
+      }
+      if(research&&(key==='unit'||key==='margin'||key==='roi')){
+        const assessment=this.assess(row);
+        return assessment.costingComplete?assessment.estimate?.[key]??null:null;
+      }
+      if(research&&key==='completeness')return this.assess(row).completeness;
+      if(research&&key==='priceStability')return number(data[key]);
+      if(this.view()!=='competitor-comparison'&&['delivery','supplierRating','feedback'].includes(key))return number(data[key]);
+      return null;
+    });
+    const comparable=values.filter((value):value is number=>value!==null);
+    if(comparable.length<2||new Set(comparable).size<2||monetary&&comparable.length!==rows.length)return [];
+    const best=['delivery','landed','delivered'].includes(key)?Math.min(...comparable):Math.max(...comparable);
+    return values.flatMap((value,index)=>value===best?[index]:[]);
   }
   compareValue(row:Entry,key:string):string {
-    const values=row.values;
+    const values=this.supplierValues(row);
     if(key==='converted'){
       const price=number(values['price']);
       const currency=values['currency'];
       if(price==null||!currency)return 'Not provided';
-      if(currency===this.targetCurrency())return amount(price,currency)+' (original)';
-      const asOf=enumValue(values['date'],row.created.slice(0,10));
-      const rate=this.store.entries('exchange-rates').filter(rate=>rate.values['currency']===currency&&rate.values['target']===this.targetCurrency()&&enumValue(rate.values['date'])<=asOf)
-        .sort((a,b)=>enumValue(b.values['date']).localeCompare(enumValue(a.values['date'])))[0];
-      return rate?amount(new Decimal(price).times(Number(rate.values['rate'])).toNumber(),this.targetCurrency())+' · '+rate.values['rate']+' on '+rate.values['date']:'No applicable manual exchange rate';
+      const rate=this.rate(row);
+      if(!rate)return 'No applicable manual exchange rate';
+      const converted=amount(new Decimal(price).times(rate.multiplier).toNumber(),this.targetCurrency());
+      return rate.date?converted+' · '+rate.multiplier+' on '+rate.date:converted+' (original)';
     }
     if(key==='landed'){
       const cost=number(values['cost']),shipping=number(values['shipping']);
       return cost!=null&&shipping!=null?amount(new Decimal(cost).plus(shipping).toNumber(),values['currency']):'Not evaluated';
     }
-    if(key==='score'){const result=score(values,this.store.prefs().score);return result.value===null?'Not evaluated':result.value+(result.coverage<100?' (provisional)':'');}
+    if(key==='score')return qualityLabel(this.assess(row).quality);
+    if(key==='completeness')return this.assess(row).completeness+'%';
+    if(key==='costing')return this.costingText(this.assess(row));
+    if(key==='verdict')return this.assess(row).verdict;
+    if(key==='sales'&&['products','research'].includes(row.collection))return enumValue(monthlySales(values),'Not provided');
+    if(key==='delivered')return amount(competitorAssessment(values).delivered,values['currency']);
+    if(key==='age'){
+      const age=row.collection==='competitors'?competitorAssessment(values).age:supplierAssessment(values).age;
+      return age===null?'Not provided':age+' months';
+    }
     if(key==='unit' && this.view()==='supplier-comparison'){
       const product=this.store.entries('products').find(item=>item.id===this.compareProduct());
-      if(!product||product.values['currency']!==values['currency'])return 'Select a product with the same currency';
+      if(!product||!values['currency']||product.values['currency']!==values['currency'])return 'Select a product with the same currency';
+      if(number(values['cost'])===null||number(values['shipping'])===null)return 'Enter quote cost and shipping';
       return amount(profit({...product.values,cost:values['cost'],shipping:values['shipping']})?.unit??null,values['currency']);
     }
     if(key==='unit')return amount(profit(values)?.unit??null,values['currency']);
@@ -244,10 +338,13 @@ export class Analysis {
     return enumValue(values[key],'Not provided');
   }
   comparisonText(row:Entry) {
-    const values=row.values;
+    const values=this.supplierValues(row);
+    if(this.view()==='competitor-comparison')return 'Compare recorded sales over matching periods. Check delivered price, delivery days and return terms together.';
     if(this.view()==='business-model-comparison') return 'Inventory: '+enumValue(values['inventory'],'unknown')+'. Fulfillment: '+enumValue(values['fulfillment'],'unknown')+'. Compliance: '+enumValue(values['compliance'],'unknown')+'.';
     if(this.view()==='supplier-comparison')return 'Delivery: '+enumValue(values['delivery'],'unknown')+' days. Verification: '+enumValue(values['verification'],'unknown')+'. Review price, reliability, and terms together.';
-    return 'Demand: '+enumValue(values['sales'],'unknown')+' monthly sales. Compliance: '+enumValue(values['compliance'],'unknown')+'. Risk: '+enumValue(values['risk'],'unknown')+'.';
+    const assessment=this.assess(row);
+    return 'Demand: '+enumValue(assessment.sales,'unknown')+' monthly sales. Compliance: '+enumValue(values['compliance'],'unknown')+
+      '. Risk: '+enumValue(values['risk'],'unknown')+'. '+assessment.action;
   }
   private within(row:Entry, linkedOrder?:Values){
     const date=enumValue(row.values['date'],row.created.slice(0,10));
@@ -256,7 +353,7 @@ export class Analysis {
   async export(format:'csv'|'excel'|'pdf'){
     const comparison=this.view().endsWith('-comparison');
     const columns=comparison?['Metric',...this.selectedRows().map(row=>this.name(row))]:this.reportColumns();
-    const rows=comparison?this.comparisons().map(item=>[item.label,...item.values]):recordsTable(this.reportRows(),columns);
+    const rows=comparison?this.comparisons().map(item=>[item.label,...item.values]):this.reportData();
     const metadata=[new Date().toISOString(),this.store.demo()?'Demo data':'Workspace records','Original currencies unless noted',
       'Range '+(this.from()||'any')+' to '+(this.until()||'any'),'Market '+(this.market()||'any'),'Client '+(this.client()||'any')];
     try {

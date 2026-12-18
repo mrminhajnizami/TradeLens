@@ -14,6 +14,7 @@ export class Plot {
   readonly labels = input.required<string[]>();
   readonly series = input.required<Series[]>();
   readonly summary = input.required<string>();
+  readonly countAxis = input(false);
   readonly colors = input<string[]>([]);
   private readonly store = inject(Workspace);
   private readonly canvas = viewChild<ElementRef<HTMLCanvasElement>>('canvas');
@@ -24,6 +25,8 @@ export class Plot {
       const labels = this.labels();
       const series = this.series();
       const colors = this.colors();
+      const countAxis = this.countAxis();
+      const maxValue=Math.max(0,...series.flatMap(item=>item.data));
       const dark = this.store.dark();
       if (!canvas) return;
       const text = dark ? '#a5b4c7' : '#52637a';
@@ -36,8 +39,8 @@ export class Plot {
           layout:{padding:{top:7,right:8,left:0,bottom:0}},
           scales:{
             x:{grid:{display:false},border:{color:grid},ticks:{color:text,font:{family:'Inter Variable',size:11},padding:3}},
-            y:{beginAtZero:true,suggestedMax:kind==='line'?60:kind==='bar'?Math.max(0,...series.flatMap(item=>item.data))*1.12:undefined,grid:{color:grid,drawTicks:false},border:{display:false},
-              ticks:{color:text,padding:7,maxTicksLimit:7,precision:0,font:{family:'Inter Variable',size:11}}},
+            y:{beginAtZero:true,suggestedMax:countAxis?Math.max(1,Math.ceil(maxValue*1.12)):maxValue*1.12,grid:{color:grid,drawTicks:false},border:{display:false},
+              ticks:{color:text,padding:7,maxTicksLimit:7,precision:countAxis?0:undefined,font:{family:'Inter Variable',size:11}}},
           },
         }),
       };

@@ -4,6 +4,7 @@ import { openDB, type DBSchema } from 'idb';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { createEntry, type Entry, type Values } from './model';
 import { allFields, schemas } from './schema';
+import { researchAssessment } from './decision';
 import { inventoryBalance, score } from './finance';
 import { validatePreset, type FeePreset } from './fee-presets';
 
@@ -224,6 +225,14 @@ export class Workspace {
     const ids = this.local().filter(row => row.demo).map(row => row.id);
     await this.writeLocal([],ids);
     await this.setDemo(true);
+  }
+
+  assessResearch(values:Values, productId?:string) {
+    const preferences=this.prefs();
+    const associated=values['product']||productId;
+    const linkedRisk=!!associated&&this.entries('risks').some(row=>row.values['status']!=='Archived'&&row.values['product']===associated&&
+      (['High','Critical'].includes(String(row.values['risk']))||row.values['compliance']==='Failed'));
+    return researchAssessment(values,preferences.scores[Number(values['scoreVersion'])]??preferences.score,preferences.targetMargin,linkedRisk);
   }
 
   save(collection:string,values:Values,previous?:Entry,attachment?:StoredFile) {

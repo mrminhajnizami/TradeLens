@@ -42,7 +42,7 @@
 } @else if(view().endsWith('-comparison')){
   <section class="surface subpanel comparison-controls">
     <div class="comparison-toolbar">
-      @if(['market-comparison','supplier-comparison','business-model-comparison'].includes(view())){
+      @if(['market-comparison','supplier-comparison','business-model-comparison','competitor-comparison'].includes(view())){
         <label class="field"><span>Product</span><select class="control" aria-label="Product" [ngModel]="compareProduct()" (ngModelChange)="selectProduct($event)"><option value="">Choose product</option>@for(product of store.entries('products');track product.id){<option [value]="product.id">{{name(product)}}</option>}</select></label>
       }
       @if(view()==='market-comparison'){
@@ -54,6 +54,9 @@
     @if(view()==='market-comparison'){
       <a class="comparison-rate-link" routerLink="/exchange-rates">Manage exchange rates <lucide-icon name="arrow-right" size="14"></lucide-icon></a>
     }
+    @if(view()==='supplier-comparison' && compareProduct()){
+      <p class="muted">Showing supplier quotations for the selected product. Quote profit uses saved product pricing and fees.</p>
+    }
     <div class="comparison-picker">
       @for(row of available().slice(0,100);track row.id){<label><input type="checkbox" [checked]="selectedRows().includes(row)" (change)="choose(row.id)"> {{name(row)}} @if(row.values['market']){ · {{row.values['market']}}}</label>}
       @empty {<p class="muted">{{search() ? 'No records match your search.' : 'Add records to start a comparison.'}}</p>}
@@ -64,10 +67,10 @@
       <div class="card-heading table-heading"><h2>Comparison</h2><div class="inline-actions"><button class="button" (click)="export('csv')">CSV</button><button class="button" (click)="export('excel')">Excel</button><button class="button" (click)="export('pdf')">PDF</button></div></div>
       <div class="table-scroll"><table class="data-table">
         <thead><tr><th scope="col">Metric</th>@for(row of selectedRows();track row.id){<th scope="col"><a class="product-link" [routerLink]="['/',row.collection,row.id]">{{name(row)}}</a></th>}</tr></thead>
-        <tbody>@for(metric of comparisons();track metric.key){<tr><th scope="row">{{metric.label}}</th>@for(value of metric.values;track $index){<td>{{value}}</td>}</tr>}</tbody>
+        <tbody>@for(metric of comparisons();track metric.key){<tr><th scope="row">{{metric.label}}</th>@for(value of metric.values;track $index){<td>{{value}} @if(metric.best.includes($index)){<small class="pill positive">Best available</small>}</td>}</tr>}</tbody>
       </table></div>
     </section>
-    <section class="surface subpanel"><h2>Trade-offs to review</h2>@for(row of selectedRows();track row.id){<p><strong>{{name(row)}}.</strong> {{comparisonText(row)}}</p>}</section>
+    <section class="surface subpanel"><h2>Trade-offs to review</h2><p class="muted">Compare monetary values within the same currency or use the dated conversion shown in Market Comparison. Highlights apply to individual metrics.</p>@for(row of selectedRows();track row.id){<p><strong>{{name(row)}}.</strong> {{comparisonText(row)}}</p>}</section>
   }
 } @else {
   <section class="surface subpanel">
@@ -106,7 +109,7 @@
         <button class="button" (click)="export('csv')">CSV</button><button class="button" (click)="export('excel')">Excel</button><button class="button" (click)="export('pdf')">PDF</button><button class="button" (click)="print()">Print</button>
       </div></div>
       <div class="table-scroll"><table class="data-table"><thead><tr>@for(col of reportColumns();track col){<th scope="col">{{col}}</th>}</tr></thead>
-        <tbody>@for(row of reportRows();track row.id){<tr>@for(col of reportColumns();track col){<td>{{text(row.values[col],'Not provided')}}</td>}</tr>}</tbody></table></div>
+        <tbody>@for(row of reportData();track $index){<tr>@for(cell of row;track $index){<td>{{text($any(cell),'Not provided')}}</td>}</tr>}</tbody></table></div>
       @if(!reportRows().length){<div class="empty-state"><h3>No records for this report</h3><p>Choose another data source or change the filters.</p></div>}
     </section>
   }

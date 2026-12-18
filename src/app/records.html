@@ -5,6 +5,7 @@
 @if (['inventory','suppliers','products','business-models'].includes(collection())) {
   <div class="link-strip">
     @if(collection()==='inventory'){<a class="button" routerLink="/movements">Stock movement history</a>}
+    @if(collection()==='competitors'){<a class="button" routerLink="/competitor-comparison">Compare competitors</a>}
     @if(collection()==='suppliers'){<a class="button" routerLink="/quotes">Supplier quotations</a><a class="button" routerLink="/supplier-comparison">Compare suppliers</a>}
     @if(collection()==='business-models'){<a class="button" routerLink="/business-model-comparison">Compare business models</a>}
     @if(collection()==='products'){<a class="button" routerLink="/hunting-sheet"><lucide-icon name="list" size="16"></lucide-icon> Hunting Sheet</a><a class="button" routerLink="/research">Market research</a><a class="button" routerLink="/product-comparison">Compare products</a>}

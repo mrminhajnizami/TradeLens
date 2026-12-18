@@ -5,7 +5,8 @@ import { LucideAngularModule } from 'lucide-angular';
 import { Plot, type Series } from './chart';
 import { Workspace } from './workspace';
 import { amount, dateOnly, enumValue, flags, markets, number, statuses, type Entry, type Value } from './model';
-import { profit, score } from './finance';
+import { profit } from './finance';
+import { monthlySales, qualityLabel } from './decision';
 
 const statusColors:Record<string,string> = {Approved:'#55c96a',Researching:'#a0e5da',Rejected:'#8097c0','On hold':'#d0dbea',Draft:'#b6c2cf',Shortlisted:'#4fa8c0',Listed:'#209d88','Needs more information':'#e8b765'};
 const marketColors = ['#36b7b0','#62cdc6','#008b80','#b9e9e6','#65a5b7','#95d4c5'];
@@ -36,6 +37,30 @@ export class Dashboard {
   readonly products = computed(()=>this.store.entries('products').filter(row => row.values['status'] !== 'Archived'));
   readonly recent = computed(()=>this.products().filter(row => this.inPeriod(row)));
   readonly suppliers = computed(()=>this.store.entries('suppliers').filter(row => this.inPeriod(row)));
+  readonly decisions = computed(()=>new Map(this.products().map(row=>[row.id,this.store.assessResearch(row.values,row.id)])));
+  readonly attention = computed(()=>{
+    const grouped = new Map<string,Entry[]>();
+    for(const row of this.store.entries('research')){
+      const product=enumValue(row.values['product']);
+      if(!product||['Archived','Rejected'].includes(enumValue(row.values['status'])))continue;
+      const records=grouped.get(product)??[];
+      records.push(row);
+      grouped.set(product,records);
+    }
+    const stats={researching:0,complete:0,awaiting:0,review:0};
+    for(const product of this.recent()){
+      const related=grouped.get(product.id)??[];
+      const catalog=this.decisions().get(product.id)!;
+      const assessments=[catalog,...related.map(row=>this.store.assessResearch(row.values))];
+      if([product,...related].some(row=>row.values['status']==='Researching'))stats.researching++;
+      if(assessments.some(assessment=>assessment.complete))stats.complete++;
+      if(assessments.some(assessment=>assessment.verdict==='Supplier validation required'))stats.awaiting++;
+      if(catalog.estimate&&!catalog.costingComplete)stats.review++;
+    }
+    return stats;
+  });
+  readonly sales = monthlySales;
+  readonly qualityLabel = qualityLabel;
   readonly chartSelection = signal(this.dateRange());
   readonly periodOptions = Object.keys(periods);
   readonly statusRows = computed(() => {
@@ -70,22 +95,22 @@ export class Dashboard {
     const min = history.reduce((time,row)=>Math.min(time,Date.parse(row.created)),Date.now());
     const days = explicit || Math.max(7,Math.ceil((Date.now()-min)/86_400_000));
     const buckets = days <= 7 ? 7 : days <= 30 ? 4 : 6;
-    const researched = Array<number>(buckets).fill(0);
+    const hunted = Array<number>(buckets).fill(0);
     const approved = Array<number>(buckets).fill(0);
     for (const row of history) {
       const age = (Date.now()-Date.parse(row.created))/86_400_000;
       if (age >= 0 && age <= days) {
         const bucket = Math.max(0,Math.min(buckets-1,buckets-1-Math.floor(age*buckets/days)));
-        researched[bucket]++;
+        hunted[bucket]++;
         if (row.values['status'] === 'Approved') approved[bucket]++;
       }
     }
     const labels = Array.from({length:buckets},(_,index) => days===7 ? dateOnly(new Date(Date.now()-(6-index)*86_400_000)).slice(5) :
       days<=30 ? 'Week '+(index+1) : 'Period '+(index+1));
     return {labels,series:[
-      {label:'Products Researched',data:researched,color:'#009d8e',background:'rgba(36, 180, 166, .13)'},
-      {label:'Approved Products',data:approved,color:'#7995bf'},
-    ],summary:history.length ? labels.map((label,index)=>label+': '+researched[index]+' researched, '+approved[index]+' approved').join('; ') : 'No research activity in this period'};
+      {label:'Products Hunted',data:hunted,color:'#009d8e',background:'rgba(36, 180, 166, .13)'},
+      {label:'Currently Approved',data:approved,color:'#7995bf'},
+    ],summary:history.length ? labels.map((label,index)=>label+': '+hunted[index]+' hunted, '+approved[index]+' currently approved').join('; ') : 'No research activity in this period'};
   });
   readonly kpis = computed(() => {
     const current = this.recent(), previous = this.products().filter(row=>this.inPeriod(row,true));
@@ -98,9 +123,9 @@ export class Dashboard {
     const change = (value:number, base:number) => base > 0 ? (value-base)/base*100 : null;
     const currentMargin = margin(current), previousMargin = margin(previous);
     return [
-      {label:'Products Researched',icon:'box',style:'teal',value:String(current.length),delta:change(current.length,previous.length),unit:'%'},
+      {label:'Products Hunted',icon:'box',style:'teal',value:String(current.length),delta:change(current.length,previous.length),unit:'%'},
       {label:'Approved Products',icon:'circle-check',style:'green',value:String(approved(current)),delta:change(approved(current),approved(previous)),unit:'%'},
-      {label:'Average Profit Margin',icon:'arrow-up-right',style:'teal',value:currentMargin==null?'—':currentMargin.toFixed(1)+'%',delta:currentMargin!=null&&previousMargin!=null ? currentMargin-previousMargin:null,unit:' pp'},
+      {label:'Estimated Average Margin',icon:'arrow-up-right',style:'teal',value:currentMargin==null?'—':currentMargin.toFixed(1)+'%',delta:currentMargin!=null&&previousMargin!=null ? currentMargin-previousMargin:null,unit:' pp'},
       {label:'Registered Suppliers',icon:'users',style:'teal',value:String(currentSuppliers.length),delta:change(currentSuppliers.length,previousSuppliers.length),unit:'%'},
     ];
   });
@@ -137,12 +162,13 @@ export class Dashboard {
   exitDemo() {void this.store.setDemo(false).catch(error=>this.store.notify(error,true));}
   label(row:Entry) {return enumValue(row.values['name'],'Untitled product');}
   net(row:Entry) {return profit(row.values);}
-  points(row:Entry) {return score(row.values,this.store.prefs().scores[Number(row.values['scoreVersion'])] ?? this.store.prefs().score).value;}
+  points(row:Entry) {return this.decisions().get(row.id)?.quality.value;}
   step(direction:number) {this.page.update(previous => previous + direction);}
   private sortValue(row:Entry,key:string) {
     if (key==='created') return row.created;
     if (key==='unit' || key==='margin') return this.net(row)?.[key];
     if (key==='score') return this.points(row);
+    if(key==='sales')return monthlySales(row.values);
     return row.values[key];
   }
   setSort(key:string) {this.sort.update(sort => ({key,asc:sort.key===key?!sort.asc:true}));this.page.set(0);}

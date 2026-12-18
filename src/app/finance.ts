@@ -57,7 +57,9 @@ export function profit(values: Values) {
     landedPerUnit:landed.toNumber(), expensesPerUnit:totalCost.div(quantity).toNumber(),
     margin: revenue.isZero() ? null : net.div(revenue).times(100).toNumber(),
     roi: investedCost.isZero() ? null : net.div(investedCost).times(100).toNumber(),
-    breakEven: breakEvenBase.lte(0) ? null : Decimal.max(0, fixedCosts.minus(shippingNet).div(breakEvenBase)).toDecimalPlaces(2, Decimal.ROUND_UP).toNumber(),
+    breakEven: breakEvenBase.lte(0) ? null : Decimal.max(0, fixedCosts.minus(shippingNet).div(breakEvenBase)).toDecimalPlaces(2, Decimal.ROUND_CEIL).toNumber(),
+    minimumProfitPrice:breakEvenBase.lte(0)?null:Decimal.max(0,fixedCosts.minus(shippingNet).div(breakEvenBase)
+      .times(100).floor().plus(1).div(100)).toNumber(),
     targetPrice: targetBase.lte(0) ? null : Decimal.max(0, fixedCosts.minus(shippingNet).plus(shippingRevenue.times(target)).div(targetBase)).toDecimalPlaces(2, Decimal.ROUND_UP).toNumber(),
     maxCost: revenue.times(new Decimal(1).minus(target)).minus(fees).div(quantity).minus(otherCosts).toNumber(),
   };
@@ -73,16 +75,18 @@ export const factors = [
 ] as const;
 export function score(values: Values, config: Values = {}) {
   const breakdown = factors.map(factor => {
-    const raw = factor.source === 'margin' ? profit(values)?.margin : decimal(values[factor.source])?.toNumber();
+    const input=factor.source==='sales'?decimal(values['sales'])??decimal(values['last30']):decimal(values[factor.source]);
+    const raw=factor.source==='margin'?profit(values)?.margin:input?.gte(0)?input.toNumber():null;
     const weight = decimal(config[factor.key])?.toNumber() ?? factor.weight;
     const target = decimal(config[factor.key + 'Target'])?.toNumber() || factor.target;
     const ratio = raw == null ? null : Math.max(0, Math.min(1, 'inverse' in factor ? target / Math.max(target, raw) : raw / target));
     return {...factor, target, weight, raw, points:ratio === null ? null : ratio * weight};
   });
   const assessed = breakdown.filter(item => item.points !== null);
-  const coverage = assessed.reduce((sum,item) => sum + item.weight, 0);
+  const weightAssessed = assessed.reduce((sum,item) => sum + item.weight, 0);
+  const coverage=Number(weightAssessed.toFixed(1));
   return {
-    value: coverage ? Math.round(assessed.reduce((sum,item) => sum + (item.points ?? 0), 0) / coverage * 100) : null,
+    value: weightAssessed ? Math.round(assessed.reduce((sum,item) => sum + (item.points ?? 0), 0) / weightAssessed * 100) : null,
     coverage, breakdown,
     blocked: values['compliance'] === 'Failed' || values['risk'] === 'Critical',
   };

@@ -8,7 +8,8 @@ import { LucideAngularModule } from 'lucide-angular';
 import { Workspace } from './workspace';
 import { amount, enumValue, currencyFor, type Entry, type Value, type Values } from './model';
 import { allFields, schemas, type Field } from './schema';
-import { adMetrics, profit, score } from './finance';
+import { competitorAssessment, productPrefill, qualityLabel, supplierAssessment } from './decision';
+import { adMetrics, profit } from './finance';
 import { download } from './files';
 import { presetValues } from './fee-presets';
 
@@ -30,7 +31,17 @@ export class Editor {
   readonly amount = amount;
   readonly text = enumValue;
   readonly calculation = computed(()=>profit(this.values()));
-  readonly rating = computed(()=>score(this.values(),this.store.prefs().scores[Number(this.values()['scoreVersion'])] ?? this.store.prefs().score));
+  readonly decision = computed(()=>this.store.assessResearch(this.values(),this.collection()==='products'?this.row()?.id:undefined));
+  readonly rating = computed(()=>this.decision().quality);
+  readonly qualityLabel = qualityLabel;
+  readonly supplierEvidence = computed(()=>supplierAssessment(this.values()));
+  readonly competitorEvidence = computed(()=>competitorAssessment(this.values()));
+  readonly reusableDetails = computed(()=>{
+    const product=this.store.entries('products').find(row=>row.id===this.values()['product']);
+    return product?productPrefill(this.collection(),product.values,this.values()):{};
+  });
+  readonly canUseProductDetails = computed(()=>Object.keys(this.reusableDetails()).length>0);
+  useProductDetails() {this.form.patchValue(this.reusableDetails());}
   readonly metrics = computed(()=>Object.entries(adMetrics(this.values())));
   readonly selection = computed(()=>this.schema().sections.filter((_group,index)=>this.collection()!=='products' || index===0 || this.advanced()));
   readonly titleLimit = computed(()=>this.values()['platform']==='eBay'?this.store.prefs().titleLimit:null);

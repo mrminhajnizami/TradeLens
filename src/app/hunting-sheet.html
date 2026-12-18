@@ -174,7 +174,7 @@
       <button class="button" (click)="transferRows(false)" [disabled]="!destination()||!!changes().length||saving()">Move selected records</button>
     </div>
   }
-  <p class="hunting-hint muted" id="hunting-help">Choose one currency per row. Enter rates as points (5 for 5%). Save edits before exporting.</p>
+  <p class="hunting-hint muted" id="hunting-help">Choose one currency per row. Enter rates as points (5 for 5%). Review applicable costs before relying on estimates. Save edits before exporting.</p>
   @if(activeImport();as workbook){
     @let preview=importPreview();
     <section class="subpanel hunting-settings" aria-labelledby="hunting-import-title">
@@ -316,7 +316,7 @@
             @for(column of columns();track column.key;let index=$index){
               <td [class.hunting-pin]="column.pinned" [style.--pin-offset.px]="pinOffset(index)">
                 @switch(column.kind){
-                  @case('output'){<span class="sheet-metric" [title]="metricHint(column.key)" [class.error-text]="(metric(column,row.values,row.result)??0)<0">{{displayMetric(column,row.values,row.result,row.currency)}}</span>}
+                  @case('output'){<span class="sheet-metric" [title]="costingHint(column,row.values,row.result)" [class.error-text]="(metric(column,row.values,row.result)??0)<0">{{displayMetric(column,row.values,row.result,row.currency)}}</span>}
                   @case('dropdown'){
                     <div class="hunting-select"><select class="control sheet-input" [attr.aria-label]="column.label" [attr.data-column]="column.key" [ngModel]="row.values[column.key]??''" (ngModelChange)="change(row,column.key,$event)" [disabled]="saving()">
                       <option value="">Choose</option>

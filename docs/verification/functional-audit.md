@@ -170,3 +170,14 @@ Automated marketplace feeds, cross-market currency normalization of all financia
 Run `npm test` for calculation cases. Build with `npm run build`. Run the Playwright suite against an isolated local-mode copy of the production build. For the update test, set `TRADELENS_PREVIOUS_BUILD` to the previous browser distribution. Use a separate browser profile for failed writes, offline operation and backup restoration.
 
 Workbook regression file: `DS Product Research.xlsx`. Checked that **Ali express AU** has one valid data row, shows a calculation discrepancy, saves AUD, source cost 14, sale price 7.99, and the original eBay item URL, and survives refresh. The source URL stays blank where the worksheet has a missing-link marker. The **USA** tab preview showed 26 valid rows after selecting the amount format.
+
+### Release verification
+
+- Production build completed. All 16 calculation tests and 34 browser tests passed. The collection test created, backed up and restored records from all 20 collections in isolated local profiles.
+- Netlify published the release on the existing production site. The live HTML matched the audited build after accounting for Netlify's injected hosting markup. The main bundle and service worker manifest matched byte for byte. All 25 tested deep links resolved.
+- A temporary product on the live URL saved, edited and persisted across refresh in an isolated local browser profile. Its dashboard showed preliminary costing and 25% score coverage. A backup restored the edited record successfully into a second isolated profile.
+- The live Supabase provider endpoint confirmed Google access and the OAuth request redirected to Google. The production login form displayed the Google button when the real provider response was relayed through the verifier's trusted HTTP client. The sandbox Chromium connection to that endpoint reported a certificate trust error. Anonymous requests for workspace records received HTTP 401.
+- Cloud create, edit, reload across two browser profiles and sign-out were exercised using a simulated Supabase API. Owner isolation, relationship checks and atomic preference/record writes passed against the existing SQL migrations in a local PostgreSQL-compatible test database. No signed-in production writes, user-account OAuth consent, or live cross-device synchronization were performed.
+- The existing Netlify URL, Supabase configuration and storage schemas were retained. No production user records were edited, reset or migrated. No paid service was added.
+
+[Open TradeLens](https://jovial-beignet-3d3db3.netlify.app/)

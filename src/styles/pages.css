@@ -130,3 +130,4 @@
   .hunting-table thead th.hunting-pin { z-index: 2; background: var(--control); }
   .hunting-table tr.hunting-dirty td.hunting-pin { background: var(--accent-bg); }
 }
+.hunting-preview-value { display: block; padding: 6px; overflow: hidden; text-overflow: ellipsis; }

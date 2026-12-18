@@ -178,8 +178,9 @@
       }
       @if(workbook.mapping.includes('ambiguousFee')){
         <label class="field">Marketplace fee format
-          <select class="control" aria-label="Marketplace fee format" [(ngModel)]="feeUnit"><option value="">Detect from cell formatting</option><option value="percent">Percentage of the sale</option><option value="amount">Total currency amount per unit</option></select>
+          <select class="control" aria-label="Marketplace fee format" [(ngModel)]="feeUnit"><option value="">Detect from formatting or formula</option><option value="percent">Percentage of the sale</option><option value="amount">Total currency amount per unit</option></select>
         </label>
+        @if(preview.inferredFee){<p class="muted">TradeLens read the formula that multiplies the sale price by a rate and treated its result as a fee amount.</p>}
       }
       <details><summary>Change mappings and create fields</summary>
         <div class="hunting-column-list">
@@ -202,9 +203,7 @@
         </div>
       </details>
       <p>{{preview.valid.length}} valid {{preview.valid.length===1?'row':'rows'}} · {{preview.errors.length}} with errors</p>
-      @if(preview.valid.length){
-        <ul>@for(entry of preview.valid.slice(0,5);track $index){<li>{{entry.values['name']}} {{previewProfit(entry)}}</li>}</ul>
-      }
+      @if(preview.grid.length){<p>Review the uploaded values in the grid below. Select import to save the valid rows.</p>}
       @if(preview.warnings.length){
         <details open><summary>{{preview.warnings.length}} financial discrepancies</summary><ul>@for(warning of preview.warnings;track $index){<li>{{warning}}</li>}</ul></details>
       }
@@ -222,7 +221,7 @@
       }
       <div class="inline-actions">
         <button class="button primary" type="button" (click)="importWorkbook()" [disabled]="!preview.valid.length||spreadsheetBusy()||saving()">{{preview.errors.length?'Import valid rows':'Import products'}}</button>
-        <button class="button" type="button" (click)="rawImport.set(null)" [disabled]="spreadsheetBusy()">Cancel import</button>
+        <button class="button" type="button" (click)="cancelImport()" [disabled]="spreadsheetBusy()">Cancel import</button>
       </div>
     </section>
   }
@@ -240,6 +239,27 @@
         <th scope="col" [style.inline-size.px]="160">Actions</th>
       </tr></thead>
       <tbody>
+        @if(activeImport()){
+          @for(row of importGrid();track row.line){
+            <tr class="hunting-preview-row">
+              <td [attr.aria-label]="'Workbook row '+row.line">{{row.line}}</td>
+              @for(column of columns();track column.key;let index=$index){
+                <td [class.hunting-pin]="column.pinned" [style.--pin-offset.px]="pinOffset(index)">
+                  @if(column.kind==='output'){
+                    <span class="sheet-metric">{{importedMetric(column,row)}}</span>
+                  } @else if(column.kind==='url'&&externalUrl(row.values[column.key])){
+                    <a class="hunting-preview-value" [href]="externalUrl(row.values[column.key])" [title]="importedValue(column,row)" target="_blank" rel="noopener noreferrer">Open link</a>
+                  } @else {
+                    <span class="hunting-preview-value" [title]="importedValue(column,row)">{{importedValue(column,row)}}</span>
+                  }
+                </td>
+              }
+              <td>{{row.error?'Needs review':'Ready to import'}}</td>
+            </tr>
+          } @empty {
+            <tr><td [attr.colspan]="columns().length+2"><p class="hunting-empty muted">Check the worksheet and column mappings to preview data here.</p></td></tr>
+          }
+        } @else {
         @for(row of rows();track row.id){
           <tr [attr.data-row]="row.id" [class.hunting-dirty]="row.isDirty">
             <td>@if(row.previous){<input type="checkbox" [attr.aria-label]="'Select '+row.values['name']" [checked]="selected().includes(row.id)" (change)="toggleSelection(row.id,$any($event.target).checked)">}</td>
@@ -286,6 +306,7 @@
           @if(row.error){<tr><td [attr.colspan]="columns().length+2"><p class="form-error" role="alert">{{row.error}}</p></td></tr>}
         } @empty {
           <tr><td [attr.colspan]="columns().length+2"><p class="hunting-empty muted">{{!store.ready()?'Loading records…':query()?'No matching records.':'Add a row to start this sheet.'}}</p></td></tr>
+        }
         }
       </tbody>
     </table>

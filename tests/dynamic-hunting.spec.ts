@@ -23,7 +23,11 @@ test('detects alternate headers, preserves hyperlinks, and imports valid rows fr
   await page.getByLabel('Worksheet',{exact:true}).selectOption({label:'December'});
   await expect(page.getByLabel('Header row',{exact:true})).toHaveValue('2');
   await expect(page.getByText('PRODUCT_NAME →',{exact:false})).toBeVisible();
+  const grid=page.getByRole('region',{name:'Editable product table'});
+  await expect(grid.getByText('1.5 (choose unit)',{exact:true})).toBeVisible();
+  await expect(grid.getByText('Fixture pouch',{exact:true})).toBeVisible();
   await page.getByLabel('Marketplace fee format',{exact:true}).selectOption('amount');
+  await expect(grid.getByText('£9.75',{exact:true})).toBeVisible();
   await expect(page.getByText('1 valid row · 1 with errors')).toBeVisible();
   await expect(page.getByText(/different profit or ROI/)).toBeVisible();
   await page.getByRole('button',{name:'Import valid rows',exact:true}).click();
@@ -161,6 +165,7 @@ test('imports link-column titles and skips prefilled calculator rows',async({pag
   ]);
   sheet['C2'].l={Target:'https://example.com/listing'};
   sheet['E2'].f='D2';
+  sheet['J2'].f='(E2*13.5%)+((E2*13.5%)*10%)+0.33+(E2*3%+((E2*3%)*10%))';
   for(const key of ['F3','G3','I3','J3','K3'])sheet[key].f='0+0';
   utils.book_append_sheet(book,sheet,'Ali express AU');
   await page.goto('/hunting-sheet');
@@ -169,7 +174,10 @@ test('imports link-column titles and skips prefilled calculator rows',async({pag
   });
   await expect(page.getByRole('checkbox',{name:'Fill missing product names from link text or item URLs'})).toBeChecked();
   await expect(page.getByLabel('Import currency',{exact:true})).toHaveValue('AUD');
-  await page.getByLabel('Marketplace fee format',{exact:true}).selectOption('amount');
+  const preview=page.getByRole('region',{name:'Editable product table'});
+  await expect(preview.getByText(/^A synthetic source product title/)).toBeVisible();
+  await expect(preview.getByText(/13\.04/)).toBeVisible();
+  await expect(preview.getByText('Ready to import',{exact:true})).toHaveCount(1);
   await expect(page.getByText('1 valid row · 0 with errors')).toBeVisible();
   await expect(page.getByText(/different profit or ROI estimate/)).toContainText(/19\.04 in the workbook.*13\.04 in TradeLens/);
   await page.getByRole('button',{name:'Import products'}).click();

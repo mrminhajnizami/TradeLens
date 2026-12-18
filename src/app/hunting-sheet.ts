@@ -12,6 +12,7 @@ import { Workspace } from './workspace';
 
 interface SheetDraft {id:string; scope:string; previous?:Entry; values:Values; error?:string;}
 type FeeUnit=''|'amount'|'percent';
+interface ImportGridRow {line:number; values:Values; error?:string; fee?:Value;}
 interface ImportState {name:string; tabs:IncomingTab[]; tab:number; header:number; mapping:string[]; scope:string;}
 const errorText=(error:unknown)=>error && typeof error==='object'&&'message' in error?String(error.message):String(error);
 const hasValue=(value:Value|undefined)=>value!==null&&value!==undefined&&value!=='';
@@ -95,7 +96,7 @@ export class HuntingSheet {
     });
   });
   readonly exportCount=computed(()=>this.filtered().length);
-  readonly pages=computed(()=>Math.max(1,Math.ceil(this.filtered().length/25)));
+  readonly pages=computed(()=>Math.max(1,Math.ceil((this.activeImport()?this.importPreview().grid.length:this.filtered().length)/25)));
   readonly currentPage=computed(()=>Math.min(this.page(),this.pages()));
   readonly rows=computed(()=>{
     const edited=new Map(this.changes().map(row=>[row.id,row]));
@@ -106,14 +107,18 @@ export class HuntingSheet {
   });
   readonly activeImport=computed(()=>this.rawImport()?.scope===this.scope()?this.rawImport():null);
   readonly headers=computed(()=>this.activeImport()?.tabs[this.activeImport()!.tab]?.rows[this.activeImport()!.header]??[]);
+  readonly importGrid=computed(()=>this.importPreview().grid.slice((this.currentPage()-1)*25,this.currentPage()*25));
   readonly importPreview=computed(()=>{
     const state=this.activeImport();
-    if(!state)return {valid:[],errors:[],warnings:[]};
+    if(!state)return {valid:[],errors:[],warnings:[],grid:[],inferredFee:false};
     const columns=this.editableColumns(), missing=columns.filter(column=>column.required&&!state.mapping.includes(column.key)&&!(column.key==='name'&&this.nameFromLinks())&&
       !(this.applyImportDefaults()&&hasValue(this.sheet().defaults[column.key])));
+    const grid:ImportGridRow[]=[];
+    let inferredFee=false;
     const valid:Entry[]=[], errors:{line:number; message:string; name:string}[]=[], warnings:string[]=[];
-    if(missing.length)return {valid,errors:[{line:0,message:'Map '+missing.map(column=>column.label).join(', ')+' before importing.',name:''}],warnings};
+    if(missing.length)return {valid,errors:[{line:0,message:'Map '+missing.map(column=>column.label).join(', ')+' before importing.',name:''}],warnings,grid,inferredFee};
     const tab=state.tabs[state.tab];
+    const priceColumn=state.mapping.indexOf('price');
     const productFields=['name','supplierUrl','url','competitorUrl','cost','price'];
     const hasProductFields=state.mapping.some(key=>productFields.includes(key));
     tab.rows.slice(state.header+1).forEach((row,index)=>{
@@ -122,6 +127,8 @@ export class HuntingSheet {
       if(!fields.some(key=>{const cell=mapped[key];return cell&&(cell.link||!cell.formula&&hasValue(cell.value));}))return;
       const line=index+state.header+2;
       const values=this.newValues(this.applyImportDefaults());
+      const gridRow:ImportGridRow={line,values};
+      grid.push(gridRow);
       const detectedCurrencies=new Set<string>();
       const deriveName=this.nameFromLinks()&&!hasValue(mapped['name']?.value);
       try {
@@ -146,8 +153,12 @@ export class HuntingSheet {
           if(!hasValue(replacement)&&!hasValue(cell.value)&&!cell.link)continue;
           let key=target;
           if(target==='ambiguousFee'){
-            const unit=this.feeUnit()||classifyFee(cell);
-            if(!unit)throw new Error('Choose whether Marketplace fee is a percentage or a currency amount.');
+            const unit=this.feeUnit()||classifyFee(cell,priceColumn,line);
+            if(!unit){
+              gridRow.fee=cell.value;
+              continue;
+            }
+            if(!this.feeUnit()&&!classifyFee(cell)&&unit==='amount')inferredFee=true;
             key=unit==='percent'?'marketRate':'marketplaceAmount';
           }
           const column=columns.find(item=>item.key===key);
@@ -183,6 +194,7 @@ export class HuntingSheet {
           if(!hasValue(mapped['shipping']?.value))values['shipping']=delivered-cost;
           if(afterTax!==null&&afterTax>=delivered&&!hasValue(mapped['tax']?.value))values['tax']=afterTax-delivered;
         }
+        if(gridRow.fee!==undefined)throw new Error('Choose whether Marketplace fee is a percentage or a currency amount.');
         this.validate(values);
         const result=profit({...values,quantity:1});
         if(result){
@@ -199,9 +211,12 @@ export class HuntingSheet {
           if(notes.length)warnings.push('Row '+line+' · '+values['name']+' has a different profit or ROI estimate. '+notes.join(' '));
         }
         valid.push(createEntry(this.collection(),values));
-      } catch(error) {errors.push({line,message:errorText(error),name:enumValue(values['name'])});}
+      } catch(error) {
+        gridRow.error=errorText(error);
+        errors.push({line,message:gridRow.error,name:enumValue(values['name'])});
+      }
     });
-    return {valid,errors,warnings};
+    return {valid,errors,warnings,grid,inferredFee};
   });
 
   columnWidth(column:SheetColumn) {
@@ -214,9 +229,21 @@ export class HuntingSheet {
   }
   setOptions(index:number,raw:string){this.editColumn(index,'options',raw.split(',').map(option=>option.trim()).filter(Boolean));}
   mappingLabel(key:string){return key==='ambiguousFee'?'Marketplace fee':this.allColumns().find(column=>column.key===key)?.label??key;}
-  previewProfit(row:Entry) {
-    const result=profit({...row.values,quantity:1});
-    return result?' · '+amount(result.unit,row.values['currency'])+' profit / unit':'';
+  importedMetric(column:SheetColumn,row:ImportGridRow) {
+    if(column.key==='marketplaceFee'&&row.fee!==undefined)return row.fee+' (choose unit)';
+    return this.displayMetric(column,row.values,row.error?null:profit({...row.values,quantity:1}),enumValue(row.values['currency'],'USD'));
+  }
+  importedValue(column:SheetColumn,row:ImportGridRow) {
+    const value=row.values[column.key];
+    if(value===null||value===undefined||value==='')return '—';
+    if(column.kind==='currency'&&typeof value==='number')return amount(value,enumValue(row.values['currency'],'USD'));
+    if(column.kind==='percentage'&&typeof value==='number')return value+'%';
+    if(typeof value==='boolean')return value?'Yes':'No';
+    return String(value);
+  }
+  cancelImport() {
+    this.rawImport.set(null);
+    this.page.set(1);
   }
   sourceValue(line:number,key:string){
     const state=this.activeImport();
@@ -496,6 +523,7 @@ export class HuntingSheet {
       if(ebayPrice>=0)mapping[ebayPrice]='price';
     }
     this.rawImport.set({...state,header,mapping});
+    this.page.set(1);
     this.nameFromLinks.set(this.collection()==='products'&&!mapping.includes('name')&&mapping.some(key=>['supplierUrl','url','competitorUrl'].includes(key)));
     this.importCurrency.set(currencyFor[worksheetMarket(state.tabs[state.tab].name)]??'');
     this.fixes.set({});this.feeUnit.set('');
@@ -551,7 +579,7 @@ export class HuntingSheet {
       })]):row.id;
       const saved=await this.store.importSpreadsheet(preview.valid,key);
       this.store.notify((saved?saved+' imported, ':'No records added. ')+(preview.valid.length-saved)+' duplicates skipped.'+(preview.errors.length?' '+preview.errors.length+' invalid rows skipped.':''));
-      this.rawImport.set(null);
+      this.cancelImport();
     }catch(error){this.store.notify(error,true);}
     finally{this.spreadsheetBusy.set(false);}
   }

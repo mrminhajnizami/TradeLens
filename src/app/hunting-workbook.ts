@@ -118,9 +118,21 @@ export function workbookProductName(rows: Record<string,IncomingCell>) {
   return '';
 }
 
-export function classifyFee(cell:IncomingCell):'amount'|'percent'|'' {
+export function classifyFee(cell:IncomingCell,priceColumn=-1,line=0):'amount'|'percent'|'' {
   if(cell.percent||String(cell.value??'').trim().endsWith('%'))return 'percent';
   if(cell.money||/[$£€¥₹₨]|\b(?:USD|GBP|AUD|EUR|CAD|AED|PKR|Rs)\b/i.test(String(cell.value??'')))return 'amount';
+  if(typeof cell.value==='number'&&cell.formula&&priceColumn>=0&&line>0){
+    let column='';
+    for(let index=priceColumn+1;index>0;index=Math.floor((index-1)/26)){
+      column=String.fromCharCode(65+(index-1)%26)+column;
+    }
+    const priceCell=new RegExp('\\b'+column+line+'\\b','g');
+    const formula=cell.formula.toUpperCase().replace(/[\s$]/g,'').replace(priceCell,'PRICE');
+    // A sale-price reference multiplied by a percentage yields an amount.
+    // Keep asking for units if the formula refers to other cells or divides by a value.
+    if(/PRICE\*\d+(?:\.\d+)?%/.test(formula)&&/^[\d.()+*%]+$/.test(formula.replaceAll('PRICE','')))
+      return 'amount';
+  }
   return '';
 }
 const workbookType='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';

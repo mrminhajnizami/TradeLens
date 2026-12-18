@@ -148,3 +148,7 @@
 .guide-samples { grid-column: 1 / -1; }
 .hunting-table [data-default-state='Sheet default'] { border-inline-start-color: var(--accent); }
 .record-url { inline-size: clamp(116px, 17vw, 220px); }
+.auth-name-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.auth-password-label { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.auth-divider { display: flex; align-items: center; gap: 12px; font-size: 13px; }
+.auth-divider::before, .auth-divider::after { content: ''; flex: 1; border-block-start: 1px solid var(--border); }

@@ -19,5 +19,12 @@ The TradeLens GitHub Pages branch contains compiled assets. To build from a repo
 5. To migrate existing work, open Settings → Preview local records. Download the local JSON backup, review the collection counts, and choose Copy new records. Keep the original local workspace until the cloud copy and its attachments have been reviewed.
 6. Before any production deployment, export a JSON backup from the existing Netlify URL. Retain that URL to preserve access to browser storage.
 
+## Google sign-in
+
+1. In Google Cloud, configure Google Auth Platform for TradeLens and create a **Web application** OAuth client. For a testing audience, add the Google accounts that may sign in. Publish the consent screen when you are ready to allow other users.
+2. In Supabase, open **Authentication → Sign In / Providers → Google**. Copy the callback URL shown by Supabase into the Google client's **Authorized redirect URIs**. For the current production project it is `https://jywxvizmjiuweojabcda.supabase.co/auth/v1/callback`.
+3. Enter the Google OAuth client ID and client secret directly in Supabase and save the enabled provider. Keep the client secret out of `public/cloud.json`, the repository, and chat.
+4. Keep the existing TradeLens `/login` address in the Supabase redirect allowlist. Reload the TradeLens login page. The **Continue with Google** button appears when the provider is enabled. Test with an authorized Google account.
+
 ## Free-tier limits checked
 On December 15, 2026 the official Netlify pricing page listed a hard limit of 300 monthly credits on the Free plan, shared across production deploys, bandwidth, requests, and other metered services. Supabase listed 50,000 monthly active users, 500 MB database size, 5 GB egress, 5 GB cached egress, and 1 GB file storage on Free, with up to two active projects and pausing after one week of inactivity. Check plan terms before deployment. [Netlify pricing](https://www.netlify.com/pricing/) · [Supabase pricing](https://supabase.com/pricing)

@@ -97,7 +97,7 @@ export class Workspace {
   private accountId='';
   private preferencesVersion=0;
   readonly localChosen=signal(false);
-  readonly recovery=signal(false);
+  readonly recovery=signal(new URLSearchParams(location.hash.slice(1)).get('type')==='recovery');
   readonly sessionExpired=signal(false);
   readonly lastSync=signal('');
   readonly syncError=signal('');
@@ -110,6 +110,7 @@ export class Workspace {
   readonly dashboardPeriod = signal('Last 30 Days');
   readonly identity = signal('');
   readonly cloudConfigured = signal(false);
+  readonly googleSignIn = signal(false);
   readonly prefs = signal<Preferences>(defaults);
   readonly theme = signal<Theme>('system');
   readonly dark = signal(document.documentElement.dataset['theme'] === 'dark');
@@ -132,6 +133,7 @@ export class Workspace {
   }
 
   private async load() {
+    const authCallback=new URLSearchParams(location.hash.slice(1)).has('access_token')||new URLSearchParams(location.search).has('code');
     try {
       const database = await this.database;
       const [rows,prefs,demo,mode] = await Promise.all([database.getAll('entries'),database.get('prefs','settings'),database.get('prefs','demo'),database.get('prefs','mode')]);
@@ -140,7 +142,7 @@ export class Workspace {
       this.demo.set(demo === true);
       this.localChosen.set(mode==='local'||rows.some(row=>!row.demo));
       await this.setupCloud();
-      if(this.identity()&&mode!=='local'&&!this.recovery())await this.enterCloud();
+      if(this.identity()&&(mode!=='local'||authCallback)&&!this.recovery())await this.enterCloud();
     } catch (error) {
       this.notify(error,true);
     } finally {
@@ -606,6 +608,10 @@ export class Workspace {
         const {createClient} = await import('@supabase/supabase-js');
         this.client = createClient(config.url,config.publishableKey);
         this.cloudConfigured.set(true);
+        void fetch(new URL('/auth/v1/settings',config.url),{headers:{apikey:key},cache:'no-store'})
+          .then(response=>response.ok?response.json():null)
+          .then(settings=>this.googleSignIn.set(settings?.external?.google===true))
+          .catch(()=>{});
         const {data} = await this.client.auth.getSession();
         this.accountId=data.session?.user.id??'';
         this.identity.set(data.session?.user.email ?? '');
@@ -633,12 +639,24 @@ export class Workspace {
     if(!this.client)throw new Error('Cloud configuration is unavailable.');
     return this.client.auth;
   }
-  async authenticate(action:'login'|'signup'|'forgot'|'password',email:string,password:string) {
+  async authenticateWithGoogle() {
+    if(!this.googleSignIn())throw new Error('Google sign-in is unavailable.');
+    const {error}=await this.authClient().signInWithOAuth({
+      provider:'google',
+      options:{redirectTo:new URL('login',document.baseURI).href},
+    });
+    if(error)throw error;
+  }
+  async authenticate(action:'login'|'signup'|'forgot'|'password',email:string,password:string,profile?:{firstName:string;lastName:string}) {
     const auth=this.authClient();
     const redirect=new URL('login',document.baseURI).href;
     const result=await ({
       login:()=>auth.signInWithPassword({email,password}),
-      signup:()=>auth.signUp({email,password,options:{emailRedirectTo:redirect}}),
+      signup:()=>auth.signUp({
+        email,password,options:{emailRedirectTo:redirect,data:profile&&{
+          first_name:profile.firstName,last_name:profile.lastName,full_name:profile.firstName+' '+profile.lastName,
+        }},
+      }),
       forgot:()=>auth.resetPasswordForEmail(email,{redirectTo:redirect}),
       password:()=>auth.updateUser({password}),
     }[action]());

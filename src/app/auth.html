@@ -6,32 +6,64 @@
     </div>
     <h1>{{headings[action()]}}</h1>
     @if(store.cloudConfigured()){
-      <form class="editor-form" (ngSubmit)="submit()">
+      @if(store.googleSignIn()&&(action()==='login'||action()==='signup')){
+        <button class="button auth-google" type="button" (click)="continueWithGoogle()" [disabled]="working()">
+          {{googleBusy()?'Opening Google…':'Continue with Google'}}
+        </button>
+        <div class="auth-divider muted">or continue with email</div>
+      }
+      <form class="editor-form" (ngSubmit)="submit()" novalidate>
+        @if(action()==='signup'){
+          <div class="auth-name-fields">
+            <label class="field">First name
+              <input name="firstName" class="control" type="text" autocomplete="given-name" maxlength="80"
+                [(ngModel)]="firstName" required [disabled]="working()">
+            </label>
+            <label class="field">Last name
+              <input name="lastName" class="control" type="text" autocomplete="family-name" maxlength="80"
+                [(ngModel)]="lastName" required [disabled]="working()">
+            </label>
+          </div>
+        }
         @if(action()!=='password'){
-          <label class="field">Email
-            <input name="email" class="control" type="email" autocomplete="email" [(ngModel)]="email" required [disabled]="busy()">
+          <label class="field">Email address
+            <input name="email" class="control" type="email" autocomplete="email" [(ngModel)]="email" required [disabled]="working()">
           </label>
         }
         @if(action()!=='forgot'){
-          <label class="field">Password
-            <input name="password" class="control" type="password" [autocomplete]="action()==='login'?'current-password':'new-password'"
-              [attr.minlength]="action()==='login'?null:8" [(ngModel)]="password" required [disabled]="busy()">
+          <div class="field">
+            <div class="auth-password-label">
+              <label for="auth-password">Password</label>
+              <button class="text-button" type="button" [disabled]="working()" (click)="showPasswords.set(!showPasswords())">
+                {{showPasswords()?'Hide':'Show'}} {{action()==='login'?'password':'passwords'}}
+              </button>
+            </div>
+            <input id="auth-password" name="password" class="control" [type]="showPasswords()?'text':'password'"
+              [autocomplete]="action()==='login'?'current-password':'new-password'" [attr.aria-describedby]="action()==='login'?null:'auth-password-hint'"
+              [attr.minlength]="action()==='login'?null:8" [(ngModel)]="password" required [disabled]="working()">
+            @if(action()!=='login'){<small id="auth-password-hint">At least 8 characters</small>}
+          </div>
+        }
+        @if(action()==='signup'||action()==='password'){
+          <label class="field">Confirm password
+            <input name="confirmPassword" class="control" [type]="showPasswords()?'text':'password'" autocomplete="new-password"
+              [(ngModel)]="confirmPassword" required [disabled]="working()">
           </label>
         }
-        <button class="button primary" type="submit" [disabled]="busy()">{{busy()?'Working…':buttons[action()]}}</button>
+        @if(error()){<p class="form-error" role="alert">{{error()}}</p>}
+        @if(message()){<p role="status">{{message()}}</p>}
+        <button class="button primary" type="submit" [disabled]="working()">{{busy()?'Working…':buttons[action()]}}</button>
       </form>
       @if(action()!=='password'){
         <div class="inline-actions">
-          @if(action()!=='login'){<button class="text-button" (click)="choose('login')" [disabled]="busy()">Sign in</button>}
-          @if(action()!=='signup'){<button class="text-button" (click)="choose('signup')" [disabled]="busy()">Create an account</button>}
-          @if(action()!=='forgot'){<button class="text-button" (click)="choose('forgot')" [disabled]="busy()">Forgot password?</button>}
+          @if(action()!=='login'){<button class="text-button" (click)="choose('login')" [disabled]="working()">Sign in</button>}
+          @if(action()!=='signup'){<button class="text-button" (click)="choose('signup')" [disabled]="working()">Create an account</button>}
+          @if(action()==='login'){<button class="text-button" (click)="choose('forgot')" [disabled]="working()">Forgot password?</button>}
         </div>
       }
-    }@else{
+    }@else if(store.ready()){
       <p>Cloud sign-in is unavailable on this site.</p>
     }
-    @if(message()){<p role="status">{{message()}}</p>}
-    @if(error()){<p class="form-error" role="alert">{{error()}}</p>}
-    @if(!store.recovery()){<button class="button" (click)="continueLocal()" [disabled]="busy()">Continue with a local workspace</button>}
+    @if(!store.recovery()){<button class="button" (click)="continueLocal()" [disabled]="working()||!store.ready()">Continue with a local workspace</button>}
   </section>
 </main>

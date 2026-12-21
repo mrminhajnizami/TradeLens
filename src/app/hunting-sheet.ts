@@ -7,7 +7,7 @@ import { competitorAssessment, costsReviewed, storeAgeMonths } from './decision'
 import { profit } from './finance';
 import { download, toCsv } from './files';
 import { classifyFee, columnValue, emptyCell, exportHuntingFile, normalizeHeader, readHuntingWorkbook, suggestColumn, workbookProductName, worksheetMarket, type IncomingTab } from './hunting-workbook';
-import { currencyIn, customKinds, defaultHuntingSheet, examplePreset, makeSheet, parseSheetValue, sheetTemplate, sheetTemplates, templateColumns,
+import { currencyIn, customKinds, defaultHuntingSheet, examplePreset, makeSheet, membershipKey, parseSheetValue, sheetMembership as membership, sheetTemplate, sheetTemplates, templateColumns,
   type HuntingConfig, type SheetColumn, type SheetKind, type SheetPreset } from './sheet-config';
 import { UrlInput } from './url-input';
 import { Workspace } from './workspace';
@@ -24,8 +24,6 @@ interface ImportGridRow {line:number; values:Values; error?:string; fee?:Value;}
 interface ImportState {name:string; tabs:IncomingTab[]; tab:number; header:number; mapping:string[]; scope:string;}
 const errorText=(error:unknown)=>error && typeof error==='object'&&'message' in error?String(error.message):String(error);
 const hasValue=(value:Value|undefined)=>value!==null&&value!==undefined&&value!=='';
-const membershipKey='huntingSheetId';
-const membership=(row:Entry)=>String(row.values[membershipKey]??(row.collection==='products'?'main':''));
 const defaultsKey=(sheet:string,key:string)=>'sheetDefault_'+sheet+'_'+key;
 const fieldsForImport=(columns:SheetColumn[])=>columns.filter(column=>column.kind!=='output');
 
@@ -199,6 +197,9 @@ export class HuntingSheet {
   readonly scope=computed(()=>JSON.stringify([this.store.mode(),this.store.demo(),this.store.identity(),this.sheet().id]));
   readonly draftItems=signal<SheetDraft[]>([]);
   readonly changes=computed(()=>this.draftItems().filter(row=>row.scope===this.scope()));
+  readonly canDeleteSheet=computed(()=>this.sheet().id!==this.baseSheet().id&&!this.stagedSheet()&&
+    this.offlineDraftsReady()===this.scope()&&!this.changes().length&&!this.saving()&&!this.spreadsheetBusy()&&
+    (this.store.mode()!=='cloud'||this.store.online()));
   readonly previousDrafts=signal<SheetDraft[]|null>(null);
   readonly source=computed(()=>{
     const id=this.sheet().id;
@@ -409,6 +410,9 @@ export class HuntingSheet {
     await this.draftWrite;
     if(this.linkedSheet())this.linkedSheet.set(id);
     await this.store.settings(current=>this.activeChange(current,id)).catch(error=>this.store.notify(error,true));
+    this.resetSheetView();
+  }
+  private resetSheetView(){
     this.page.set(1);this.query.set('');this.selected.set([]);this.editing.set(null);this.panel.set('');
   }
   async createSheet(duplicate=false,includeRecords=false) {
@@ -447,9 +451,18 @@ export class HuntingSheet {
     }
   }
   async deleteSheet() {
+    if(!this.canDeleteSheet())return;
     const sheet=this.sheet();
-    if(sheet.id===this.baseSheet().id||this.changes().length||!confirm('Delete '+sheet.name+'? Its records will be kept in the Product Database or their original record module.'))return;
-    if(await this.updateSheets(current=>({huntingSheets:current.huntingSheets.filter(item=>item.id!==sheet.id),...this.activeChange(current,this.baseSheet().id)})))await this.selectSheet(this.baseSheet().id);
+    const baseId=this.baseSheet().id;
+    const recordLocation=this.collection()==='products'?'the Product Database':'All records';
+    if(!confirm('Delete “'+sheet.name+'”? The sheet layout and settings will be removed. Its records will still be available in '+recordLocation+'.'))return;
+    if(await this.updateSheets(current=>({
+      huntingSheets:current.huntingSheets.filter(item=>item.id!==sheet.id),...this.activeChange(current,baseId),
+    }))){
+      if(this.linkedSheet())this.linkedSheet.set(baseId);
+      this.resetSheetView();
+      this.store.notify('Sheet deleted. Its records are still available in '+recordLocation+'.');
+    }
   }
   private async updateSheets(settings:Parameters<Workspace['settings']>[0]|undefined,rows:Entry[]=[],remove:Entry[]=[]){
     if(this.saving())return false;

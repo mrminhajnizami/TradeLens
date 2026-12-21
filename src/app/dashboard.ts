@@ -8,6 +8,7 @@ import { amount, dateOnly, enumValue, flags, markets, number, statuses, type Ent
 import { financialPeriod, stockMetrics } from './operations';
 import { profit } from './finance';
 import { monthlySales, qualityLabel } from './decision';
+import { defaultHuntingSheet, sheetMembership, sheetTemplate } from './sheet-config';
 
 const statusColors:Record<string,string> = {Approved:'#55c96a',Researching:'#a0e5da',Rejected:'#8097c0','On hold':'#d0dbea',Draft:'#b6c2cf',Shortlisted:'#4fa8c0',Listed:'#209d88','Needs more information':'#e8b765'};
 const marketColors = ['#36b7b0','#62cdc6','#008b80','#b9e9e6','#65a5b7','#95d4c5'];
@@ -35,7 +36,15 @@ export class Dashboard {
   readonly page = signal(0);
   readonly menu = signal('');
   readonly pageSize = 5;
-  readonly products = computed(()=>this.store.entries('products').filter(row => row.values['status'] !== 'Archived'));
+  readonly sheetOptions = computed(()=>{
+    const saved = this.store.prefs().huntingSheets;
+    const main = saved.find(sheet=>sheet.id===defaultHuntingSheet.id)??defaultHuntingSheet;
+    return [main,...saved.filter(sheet=>sheet.id!==main.id&&!sheet.archived&&sheetTemplate(sheet.template).collection==='products')];
+  });
+  private readonly selectedSheet = signal('');
+  readonly sheet = computed(()=>this.sheetOptions().find(sheet=>sheet.id===this.selectedSheet())?.id??'');
+  readonly products = computed(()=>this.store.entries('products').filter(row =>
+    row.values['status']!=='Archived'&&(!this.sheet()||sheetMembership(row)===this.sheet())));
   readonly recent = computed(()=>this.products().filter(row => this.inPeriod(row)));
   readonly suppliers = computed(()=>this.store.entries('suppliers').filter(row => this.inPeriod(row)));
   readonly decisions = computed(()=>new Map(this.products().map(row=>[row.id,this.store.assessResearch(row.values,row.id)])));
@@ -127,7 +136,7 @@ export class Dashboard {
       {label:'Products Hunted',icon:'box',style:'teal',value:String(current.length),delta:change(current.length,previous.length),unit:'%'},
       {label:'Approved Products',icon:'circle-check',style:'green',value:String(approved(current)),delta:change(approved(current),approved(previous)),unit:'%'},
       {label:'Estimated Average Margin',icon:'arrow-up-right',style:'teal',value:currentMargin==null?'—':currentMargin.toFixed(1)+'%',delta:currentMargin!=null&&previousMargin!=null ? currentMargin-previousMargin:null,unit:' pp'},
-      {label:'Registered Suppliers',icon:'users',style:'teal',value:String(currentSuppliers.length),delta:change(currentSuppliers.length,previousSuppliers.length),unit:'%'},
+      {label:this.sheet()?'Workspace Suppliers':'Registered Suppliers',icon:'users',style:'teal',value:String(currentSuppliers.length),delta:change(currentSuppliers.length,previousSuppliers.length),unit:'%'},
     ];
   });
   readonly operationProduct=signal('');
@@ -138,11 +147,16 @@ export class Dashboard {
     const product=this.operationProduct(), client=this.operationStore(), market=this.operationMarket();
     const days=periods[this.dateRange()];
     const scope={product,client,market,start:days?dateOnly(new Date(Date.now()-(days-1)*86_400_000)):'',date:days?dateOnly():''};
-    const rows=['orders','returns','expenses','inventory','movements','clients','courier-records'].flatMap(collection=>this.store.entries(collection));
+    const allRows=['orders','returns','expenses','inventory','movements','clients','courier-records'].flatMap(collection=>this.store.entries(collection));
     const products=new Map(this.products().map(row=>[row.id,row.values]));
+    const links=new Map(allRows.filter(row=>row.collection==='orders'||row.collection==='inventory').map(row=>[row.id,row.values]));
+    const relatedProduct=(row:Entry)=>row.values['product']??(links.get(String(row.values['order']))??links.get(String(row.values['item'])))?.['product'];
+    const inSheet=(row:Entry)=>!this.sheet()||products.has(String(relatedProduct(row)));
+    const rows=allRows.filter(row=>row.collection==='clients'||inSheet(row));
     const match=(row:Entry)=>{
-      const related=products.get(String(row.values['product']));
-      return (!product||row.values['product']===product)&&
+      const productId=relatedProduct(row);
+      const related=products.get(String(productId));
+      return inSheet(row)&&(!product||productId===product)&&
         (!client||(row.values['client']??related?.['client'])===client)&&(!market||(row.values['market']??related?.['market'])===market);
     };
     const ads=this.store.entries('advertising').filter(row=>{
@@ -197,7 +211,13 @@ export class Dashboard {
       this.chartSelection.set(this.dateRange());
       this.page.set(0);
     });
+    effect(()=>{
+      this.sheet();
+      this.page.set(0);
+      this.operationProduct.set('');
+    });
   }
+  selectSheet(id:string) {this.selectedSheet.set(id);this.menu.set('');}
   private inPeriod(row:Entry,previous=false) {
     const days = periods[this.dateRange()];
     if (!days) return !previous;

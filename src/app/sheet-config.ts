@@ -1,5 +1,5 @@
 import { moduleTemplates, pakistanTemplate, sheetModules } from './sheet-modules';
-import { currencies, markets, platforms, statuses, type Value, type Values } from './model';
+import { currencies, markets, platforms, statuses, type Entry, type Value, type Values } from './model';
 
 export type SheetKind='text'|'number'|'currency'|'percentage'|'url'|'date'|'dropdown'|'checkbox'|'notes'|'output'|'relation';
 export interface SheetColumn {
@@ -97,6 +97,10 @@ export function makeSheet(templateId:string,id:string,name:string):HuntingConfig
 export const examplePreset:SheetPreset={id:'example-ebay-usa',name:'eBay USA (example)',source:'Illustrative assumptions supplied for this workspace. Verify for your category.',verified:'',
   values:{platform:'eBay',market:'USA',currency:'USD',marketRate:13.6,adRate:12,fixedFee:0.4}};
 export const defaultHuntingSheet=makeSheet('ebay','main','eBay Product Hunting');
+export const membershipKey='huntingSheetId';
+export function sheetMembership(row:Entry) {
+  return String(row.values[membershipKey]??(row.collection==='products'?defaultHuntingSheet.id:''));
+}
 export function externalUrl(value:Value|undefined) {
   try {
     const url=new URL(String(value??''));

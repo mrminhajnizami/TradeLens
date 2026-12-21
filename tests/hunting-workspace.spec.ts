@@ -1,6 +1,59 @@
 import { expect, test } from '@playwright/test';
 import { utils, write } from 'xlsx';
 
+test('filters dashboard totals and products by sheet, and safely removes a sheet',async({page})=>{
+  const book=utils.book_new();
+  const columns=['PRODUCT NAME','SOURCE PRICE','SALE PRICE'];
+  for(const [name,count] of [['eBay USA One',20],['eBay USA Two',3]] as const){
+    utils.book_append_sheet(book,utils.aoa_to_sheet([columns,...Array.from({length:count},(_,index)=>[name+' product '+(index+1),4,13])]),name);
+  }
+  await page.goto('/hunting-sheet');
+  await page.getByLabel('Import Excel',{exact:true}).setInputFiles({
+    name:'dashboard-sheets.xlsx',mimeType:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    buffer:write(book,{type:'buffer',bookType:'xlsx'}),
+  });
+  await page.getByText('Import worksheets into separate sheets',{exact:true}).click();
+  await page.getByRole('button',{name:'Select all worksheets'}).click();
+  await page.getByRole('button',{name:'Import selected worksheets'}).click();
+  await expect(page.getByLabel('Current sheet').locator('option')).toHaveCount(3);
+
+  await page.getByRole('link',{name:'Dashboard',exact:true}).click();
+  const filter=page.getByRole('combobox',{name:'Hunting sheet',exact:true});
+  const hunted=page.locator('.kpi-card').filter({has:page.getByRole('heading',{name:'Products Hunted',exact:true})}).locator('strong');
+  const recent=page.getByRole('table').filter({has:page.getByRole('columnheader',{name:'Selling Price'})});
+  await expect(hunted).toHaveText('23');
+  await filter.selectOption({label:'eBay USA One'});
+  await expect(hunted).toHaveText('20');
+  await expect(recent.getByRole('link',{name:/eBay USA One product/})).toHaveCount(5);
+  await expect(recent.getByRole('link',{name:/eBay USA Two product/})).toHaveCount(0);
+  await page.getByRole('button',{name:'Next page'}).click();
+  await filter.selectOption({label:'eBay USA Two'});
+  await expect(hunted).toHaveText('3');
+  await expect(recent.getByRole('link',{name:/eBay USA Two product/})).toHaveCount(3);
+  await expect(recent.getByRole('link',{name:/eBay USA One product/})).toHaveCount(0);
+  await filter.selectOption({label:'All sheets'});
+  await expect(hunted).toHaveText('23');
+
+  await page.getByRole('link',{name:'Hunting Sheet',exact:true}).click();
+  const current=page.getByLabel('Current sheet');
+  await current.selectOption({label:'eBay USA Two'});
+  const remove=page.getByRole('button',{name:'Delete sheet…',exact:true});
+  await page.getByText('Sheet tools',{exact:true}).click();
+  page.once('dialog',dialog=>dialog.dismiss());
+  await remove.click();
+  await expect(current.locator('option:checked')).toHaveText('eBay USA Two');
+  await page.getByText('Sheet tools',{exact:true}).click();
+  page.once('dialog',dialog=>dialog.accept());
+  await remove.click();
+  await expect(current.locator('option:checked')).toHaveText('eBay Product Hunting');
+  await page.getByRole('link',{name:'Dashboard',exact:true}).click();
+  await expect(filter.getByRole('option',{name:'eBay USA Two'})).toHaveCount(0);
+  await expect(hunted).toHaveText('23');
+  await page.getByRole('link',{name:'Product Database',exact:true}).click();
+  await page.getByRole('searchbox',{name:'Search records',exact:true}).fill('eBay USA Two');
+  await expect(page.getByRole('link',{name:'eBay USA Two product 1',exact:true})).toBeVisible();
+});
+
 test('isolates sheet records, inherits research rates and keeps records on sheet deletion',async({page})=>{
   await page.goto('/hunting-sheet');
   const sheet=page.getByLabel('Current sheet');

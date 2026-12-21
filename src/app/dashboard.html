@@ -3,8 +3,14 @@
     <div><div class="dashboard-title"><h1>Dashboard</h1>
       @if(store.demo()) {<button class="pill info demo-label" aria-label="Exit demo data" title="Exit demo and return to your local workspace" (click)="exitDemo()">Demo data <lucide-icon name="x" size="12"></lucide-icon></button>}
     </div><p>Your e-commerce research, sourcing and performance at a glance.</p></div>
-    <a class="button primary" routerLink="/products/new"><lucide-icon name="plus" size="20"></lucide-icon> Add Product</a>
+    <a class="button primary" routerLink="/products/new" [queryParams]="sheet()?{sheet:sheet()}:{}"><lucide-icon name="plus" size="20"></lucide-icon> Add Product</a>
   </div>
+  <label class="field dashboard-sheet-filter">Hunting sheet
+    <select class="control" [ngModel]="sheet()" (ngModelChange)="selectSheet($event)" [disabled]="!store.ready()">
+      <option value="">All sheets</option>
+      @for(item of sheetOptions();track item.id){<option [value]="item.id">{{item.name}}</option>}
+    </select>
+  </label>
   <div class="kpi-grid">
     @for (item of kpis(); track item.label) {
       <article class="surface kpi-card">

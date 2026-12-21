@@ -1,6 +1,7 @@
 .dashboard { --gap: 14px; }
 .dashboard .page-heading { margin-block-end: 14px; }
 .dashboard-title { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.dashboard-sheet-filter { max-inline-size: 280px; margin-block-end: var(--gap); }
 .demo-label { min-block-size: 23px; }
 .dashboard .page-heading .primary { min-block-size: 39px; padding-inline: 16px; }
 .kpi-grid { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: var(--gap); margin-block-end: var(--gap); }

@@ -25,6 +25,9 @@
         <button class="menu-item" type="button" (click)="tools.open=false;togglePanel('filters')">Filters</button>
         <button class="menu-item" type="button" (click)="tools.open=false;togglePanel('bulk')" [disabled]="!selected().length">Bulk edit</button>
         <button class="menu-item" type="button" (click)="tools.open=false;undo()" [disabled]="!previousDrafts()">Undo last bulk change</button>
+        @if(sheet().id!==baseSheet().id){
+          <button class="menu-item" type="button" (click)="tools.open=false;deleteSheet()" [disabled]="!canDeleteSheet()">Delete sheet…</button>
+        }
       </div>
     </details>
     @if(changes().length){<span class="muted">{{changes().length}} unsaved {{changes().length===1?'row':'rows'}}</span>}
@@ -60,7 +63,7 @@
           <button class="button" (click)="renameSheet()">Rename current sheet</button>
           @if(sheet().id!==baseSheet().id){
             <button class="button" (click)="archiveSheet(sheet())">Archive current sheet</button>
-            <button class="button danger-button" (click)="deleteSheet()" [disabled]="!!changes().length">Delete current sheet</button>
+            <button class="button danger-button" (click)="deleteSheet()" [disabled]="!canDeleteSheet()">Delete current sheet</button>
           }
         </div>
         <div class="inline-actions"><input class="control" aria-label="Custom template name" [(ngModel)]="templateName" placeholder="Custom template name">

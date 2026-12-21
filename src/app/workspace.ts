@@ -1,6 +1,6 @@
-import { sheetMembership, type HuntingConfig, type SheetImportMapping, type SheetPreset } from './sheet-config';
+import { hasSavedSheet, orphanedSheet, retainedSheetId, sheetMembership, type HuntingConfig, type SheetImportMapping, type SheetPreset } from './sheet-config';
 import { Injectable, computed, signal } from '@angular/core';
-import { openDB, type DBSchema } from 'idb';
+import { openDB, type DBSchema, type IDBPDatabase } from 'idb';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { createEntry, dateOnly, number, type Entry, type Values } from './model';
 import { allFields, schemas } from './schema';
@@ -17,7 +17,8 @@ interface Database extends DBSchema {
   files: {key:string; value:StoredFile};
 }
 interface StoredFile {id:string; name:string; type:string; data:Blob;}
-interface SheetImportScope {collection:string; sheet:string; existing:Entry[]; layout:HuntingConfig;}
+interface SheetRemoval {collection:string; id:string; records:Entry[]; orphaned:boolean; preserve:boolean;}
+interface SheetImportScope {collection:string; sheet:string; existing:Entry[]; layout:HuntingConfig; creating?:boolean;}
 const layoutContent=(layout:HuntingConfig)=>JSON.stringify(layout,(_key,value:unknown)=>
   isObject(value)?Object.fromEntries(Object.entries(value).sort(([left],[right])=>left.localeCompare(right))):value);
 interface BackupFile {id:string; name:string; type:string; data:string;}
@@ -26,13 +27,56 @@ const maxAttachmentSize = 5_000_000;
 export type Theme = 'light'|'dark'|'system';
 const databaseVersion = 2;
 const maxBackupSize = 30_000_000;
-const db = () => openDB<Database>('tradelens',databaseVersion,{upgrade(database,previousVersion) {
-  if(previousVersion<1) {
-    database.createObjectStore('entries',{keyPath:'id'});
-    database.createObjectStore('prefs');
+class WorkspaceDatabase {
+  private connection?:Promise<IDBPDatabase<Database>>;
+
+  get() {
+    if(this.connection)return this.connection;
+    let opening:Promise<IDBPDatabase<Database>>;
+    const invalidate=()=>{if(this.connection===opening)this.connection=undefined;};
+    const open=(version?:number)=>openDB<Database>('tradelens',version,{
+      upgrade(database,previousVersion) {
+        if(previousVersion<1){
+          database.createObjectStore('entries',{keyPath:'id'});
+          database.createObjectStore('prefs');
+        }
+        if(previousVersion<2)database.createObjectStore('files',{keyPath:'id'});
+      },
+      blocking(_oldVersion,_newVersion,event){
+        invalidate();
+        (event.target as IDBDatabase).close();
+      },
+      terminated:invalidate,
+    });
+    opening=open(databaseVersion).catch(error=>{
+      if(error?.name!=='VersionError')throw error;
+      return open();
+    }).then(database=>{
+      if((['entries','prefs','files'] as const).some(store=>!database.objectStoreNames.contains(store))){
+        database.close();
+        throw new Error('The browser database is missing a required TradeLens store.');
+      }
+      return database;
+    }).catch(error=>{invalidate();throw error;});
+    return this.connection=opening;
   }
-  if(previousVersion<2) database.createObjectStore('files',{keyPath:'id'});
-}});
+
+  async run<T>(operation:(database:IDBPDatabase<Database>)=>Promise<T>,retryInterrupted=false):Promise<T> {
+    const opening=this.get();
+    const database=await opening;
+    try {return await operation(database);}
+    catch(error){
+      const stale=opening!==this.connection;
+      if(!(error instanceof DOMException)||error.name!=='InvalidStateError'&&
+        !(retryInterrupted&&['AbortError','UnknownError'].includes(error.name)))throw error;
+      if(!stale){
+        this.connection=undefined;
+        database.close();
+      }
+      return operation(await this.get());
+    }
+  }
+}
 const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
 const isObject = (value:unknown):value is Record<string,unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
 export function validEntry(value:unknown):value is Entry {
@@ -96,7 +140,11 @@ function backupPreferences(value:unknown):Preferences {
 
 @Injectable({providedIn:'root'})
 export class Workspace {
-  private readonly database = db();
+  private readonly database = new WorkspaceDatabase();
+  private localRead=0;
+  private cloudRevision=0;
+  private readonly draftWrites=new Map<string,Promise<void>>();
+  private readonly pendingDrafts=new Map<string,string>();
   private readonly local = signal<Entry[]>([]);
   private readonly cloudRows = signal<Entry[]>([]);
   private client?:SupabaseClient;
@@ -133,7 +181,11 @@ export class Workspace {
     } catch {}
     matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => this.applyTheme());
     this.applyTheme();
-    this.channel?.addEventListener('message',()=>void this.database.then(database=>database.getAll('entries')).then(rows=>this.local.set(rows)).catch(error=>this.notify(error,true)));
+    this.channel?.addEventListener('message',event=>{
+      if(event.data==='local')void this.reloadLocal().catch(error=>this.notify(error,true));
+      else if(this.mode()==='cloud'&&this.online()&&event.data?.cloud===this.accountId)
+        void this.refresh().catch(()=>{});
+    });
     void this.load();
     window.addEventListener('focus',()=>{if(this.mode()==='cloud'&&this.online())void this.refresh().catch(()=>{});});
     window.addEventListener('online',()=>{if(this.mode()==='cloud')void this.refresh().catch(()=>{});});
@@ -142,8 +194,7 @@ export class Workspace {
   private async load() {
     const authCallback=new URLSearchParams(location.hash.slice(1)).has('access_token')||new URLSearchParams(location.search).has('code');
     try {
-      const database = await this.database;
-      const [rows,prefs,demo,mode] = await Promise.all([database.getAll('entries'),database.get('prefs','settings'),database.get('prefs','demo'),database.get('prefs','mode')]);
+      const [rows,prefs,demo,mode] = await this.database.run(database=>Promise.all([database.getAll('entries'),database.get('prefs','settings'),database.get('prefs','demo'),database.get('prefs','mode')]));
       this.local.set(rows);
       if (isObject(prefs)) this.prefs.set({...defaults,...prefs});
       this.demo.set(demo === true);
@@ -175,41 +226,117 @@ export class Workspace {
     this.dark.set(dark);
     document.documentElement.dataset['theme'] = dark ? 'dark' : 'light';
   }
+  private draftBufferKey(key:string) {return 'tradelens-pending:'+key;}
+  private bufferedDraft(key:string) {
+    if(this.pendingDrafts.has(key))return this.pendingDrafts.get(key);
+    try {return localStorage.getItem(this.draftBufferKey(key))??undefined;} catch {return undefined;}
+  }
+  bufferDraft(key:string,value:unknown) {
+    const serialized=JSON.stringify({value,write:crypto.randomUUID()});
+    try {
+      localStorage.setItem(this.draftBufferKey(key),serialized);
+      this.pendingDrafts.delete(key);
+    } catch {this.pendingDrafts.set(key,serialized);}
+    return serialized;
+  }
+  private async readDraft(key:string) {
+    const recover=(serialized:string|undefined):{value:unknown}|undefined=>{
+      try {return serialized?JSON.parse(serialized):undefined;} catch {return undefined;}
+    };
+    const buffered=recover(this.bufferedDraft(key));
+    if(buffered){
+      // A reload may have interrupted the IndexedDB write after the local buffer was stored.
+      void this.flushDraft(key).catch(()=>{});
+      return buffered.value;
+    }
+    const value=await this.database.run(database=>database.get('prefs',key),true);
+    const latest=recover(this.bufferedDraft(key));
+    return latest?latest.value:value;
+  }
+  flushDraft(key:string,serialized=this.bufferedDraft(key)) {
+    if(!serialized)return Promise.resolve();
+    const {value}=JSON.parse(serialized);
+    const previous=this.draftWrites.get(key)??Promise.resolve();
+    const writing=previous.catch(()=>{}).then(async ()=>{
+      try {
+        if(this.bufferedDraft(key)!==serialized)return;
+        await this.database.run(async database=>{
+          if(this.bufferedDraft(key)!==serialized)return;
+          if(value===null)await database.delete('prefs',key);
+          else await database.put('prefs',value,key);
+        },true);
+      } finally {
+        if(this.draftWrites.get(key)===writing)this.draftWrites.delete(key);
+      }
+      if(this.pendingDrafts.get(key)===serialized)this.pendingDrafts.delete(key);
+      try {
+        if(localStorage.getItem(this.draftBufferKey(key))===serialized)localStorage.removeItem(this.draftBufferKey(key));
+      } catch {}
+    });
+    this.draftWrites.set(key,writing);
+    return writing;
+  }
   async draft(key:string) {
-    const value = await (await this.database).get('prefs',key);
-    if(!isObject(value)) return null;
-    if(isObject(value['values']) && typeof value['revision']==='string') return value as unknown as EditorDraft;
+    const value=await this.readDraft(key);
+    if(!isObject(value))return null;
+    if(isObject(value['values'])&&typeof value['revision']==='string')return value as unknown as EditorDraft;
     return {values:value as Values,revision:''};
   }
-  async saveDraft(key:string,value:EditorDraft) {
-    await (await this.database).put('prefs',value,key);
-  }
   async sheetDrafts<T>(key:string):Promise<T[]> {
-    const value=await (await this.database).get('prefs',key);
+    const value=await this.readDraft(key);
     return Array.isArray(value)?value as T[]:[];
   }
-  async saveSheetDrafts<T>(key:string,rows:T[]) {
-    const database=await this.database;
-    if(rows.length)await database.put('prefs',rows,key);
-    else await database.delete('prefs',key);
+  saveSheetDrafts<T>(key:string,rows:T[]) {
+    this.bufferDraft(key,rows.length?rows:null);
+    return this.flushDraft(key);
   }
-  async removeDraft(key:string) {
-    await (await this.database).delete('prefs',key);
+  removeDraft(key:string) {
+    this.bufferDraft(key,null);
+    return this.flushDraft(key);
   }
   async settings(changes:Partial<Preferences>|((current:Preferences)=>Partial<Preferences>)) {
     if(this.mode()==='cloud')return this.updateHuntingSheet(changes,[]);
-
-    const transaction=(await this.database).transaction('prefs','readwrite');
-    const saved=await transaction.store.get('settings');
-    const current={...defaults,...(isObject(saved)?saved:{})};
-    const next={...current,...(typeof changes==='function'?changes(current):changes)};
-    await transaction.store.put(next,'settings');
-    await transaction.done;
-    this.prefs.set(next);
+    return this.serial(async()=>{
+      const next=await this.database.run(async database=>{
+        const transaction=database.transaction('prefs','readwrite');
+        const saved=await transaction.store.get('settings');
+        const current={...defaults,...(isObject(saved)?saved:{})};
+        const next={...current,...(typeof changes==='function'?changes(current):changes)};
+        await transaction.store.put(next,'settings');
+        await transaction.done;
+        return next;
+      });
+      this.localRead++;
+      this.prefs.set(next);
+      this.channel?.postMessage('local');
+    });
   }
-  updateHuntingSheet(changes:Parameters<Workspace['settings']>[0]|undefined,rows:Entry[],remove:Entry[]=[],importScope?:SheetImportScope){
+  private async reloadLocal() {
+    const read=++this.localRead;
+    const [rows,prefs]=await this.database.run(database=>{
+      const transaction=database.transaction(['entries','prefs']);
+      return Promise.all([transaction.objectStore('entries').getAll(),transaction.objectStore('prefs').get('settings')]);
+    });
+    if(read!==this.localRead)return;
+    this.local.set(rows);
+    if(this.mode()==='local')this.prefs.set({...defaults,...(isObject(prefs)?prefs:{})});
+  }
+  updateHuntingSheet(changes:Parameters<Workspace['settings']>[0]|undefined,rows:Entry[],remove:Entry[]=[],importScope?:SheetImportScope,removal?:SheetRemoval){
     return this.serial(async () => {
       const existing=new Map(this.visible().map(row=>[row.id,row]));
+      if(removal){
+        const expected=new Map(removal.records.map(row=>[row.id,row.updated]));
+        const records=[...existing.values()].filter(row=>row.collection===removal.collection&&sheetMembership(row)===removal.id);
+        if(records.length!==expected.size||records.some(row=>expected.get(row.id)!==row.updated))
+          throw new Error('The sheet records changed. Review the records before trying again.');
+        if(removal.preserve){
+          rows=records.map(row=>{
+            const values={...row.values,huntingSheetId:retainedSheetId,previousHuntingSheetId:removal.id};
+            for(const key of Object.keys(values))if(key.startsWith('sheetDefault_'+removal.id+'_'))delete (values as Values)[key];
+            return {...row,values};
+          });
+        }else remove=records;
+      }
       if(importScope){
         const expected=new Map(importScope.existing.map(row=>[row.id,row.updated]));
         const current=[...existing.values()].filter(row=>row.collection===importScope.collection&&
@@ -218,15 +345,27 @@ export class Workspace {
           throw new Error('Sheet records changed. Review the updated import preview and try again.');
       }
       const checkedSettings=(current:Preferences)=>{
+        if(removal){
+          const found=hasSavedSheet(removal.collection,removal.id,current.huntingSheets);
+          if(found===removal.orphaned)throw new Error('The sheet list changed. Review the deletion again.');
+        }
         const layout=importScope&&current.huntingSheets.find(item=>item.id===importScope.sheet);
+        if(importScope&&!importScope.creating&&!hasSavedSheet(importScope.collection,importScope.sheet,current.huntingSheets))
+          throw new Error('The import destination was removed. Select an existing sheet and review the import again.');
         if(layout&&layoutContent(layout)!==layoutContent(importScope.layout))
           throw new Error('The sheet layout or defaults changed. Reopen the files and review the import again.');
-        return {...current,...(typeof changes==='function'?changes(current):changes)};
+        const next={...current,...(typeof changes==='function'?changes(current):changes)};
+        for(const row of rows){
+          const id=sheetMembership(row), prior=existing.get(row.id);
+          if(id&&id!==retainedSheetId&&(!prior||id!==sheetMembership(prior))&&!hasSavedSheet(row.collection,id,next.huntingSheets))
+            throw new Error('A destination sheet was removed. Select another sheet before saving.');
+        }
+        return next;
       };
       for(const row of remove){
         if(existing.get(row.id)?.updated!==row.updated)throw new Error('A record changed. Reload the sheet before replacing its records.');
         if(row.collection==='movements'||row.collection==='returns'||row.collection==='orders')
-          throw new Error('Replace is unavailable for posted inventory, order and return records.');
+          throw new Error('Posted inventory, order and return records are protected. Preserve those records when removing the sheet.');
       }
       const now=Date.now();
       let movementTime=importScope&&importScope.collection==='movements'?this.nextMovementTime([...existing.values()]):now;
@@ -234,7 +373,7 @@ export class Workspace {
         const current=existing.get(row.id);
         if(current && current.updated!==row.updated)throw new Error('A record changed. Reload the sheet before trying again.');
         const values={...row.values};
-        this.validate(row.collection,values);
+        if(!removal?.preserve)this.validate(row.collection,values);
         const newMovement=importScope&&row.collection==='movements'&&!current&&values['sheetSnapshot']!==true;
         const updatedTime=Math.max(newMovement?movementTime:now,Date.parse(row.updated)+1);
         if(newMovement)movementTime=updatedTime+1;
@@ -246,10 +385,11 @@ export class Workspace {
       for(const row of updated)next.set(row.id,row);
       const linked=new Map([...next.values()].map(row=>[row.id,row.collection]));
       for(const row of remove)if([...next.values()].some(entry=>allFields(entry.collection).some(field=>field.relation===row.collection&&entry.values[field.key]===row.id)))
-        throw new Error('A record in this sheet is linked elsewhere. Merge instead of replacing it.');
+        throw new Error('A record in this sheet is linked elsewhere. Preserve the records or resolve those links first.');
       for(const row of updated){
+        if(removal?.preserve)continue;
         this.checkRelationships(row.collection,row.values,linked);
-        this.checkApproval(row.collection,row.values,row.id);
+        this.checkApproval(row.collection,row.values,existing.get(row.id));
         if(row.values['sheetSnapshot']===true)continue;
         const prior=existing.get(row.id);
         if(row.collection==='returns'&&row.values['resolution']==='Resolved'&&(!prior||
@@ -266,15 +406,20 @@ export class Workspace {
             throw new Error('Use a correcting movement for changes to posted stock history.');
         }
       }
-      if(updated.length||remove.length)this.validateBusinessEntries([...next.values()]);
+      if((updated.length||remove.length)&&!removal?.preserve)this.validateBusinessEntries([...next.values()]);
+      const movesRecords=updated.some(row=>{
+        const prior=existing.get(row.id);
+        return typeof row.values['huntingSheetId']==='string'&&(!prior||sheetMembership(prior)!==sheetMembership(row));
+      });
       if(this.mode()==='local'){
-        const saved=await (await this.database).get('prefs','settings');
+        const saved=await this.database.run(database=>database.get('prefs','settings'));
         const current={...defaults,...(isObject(saved)?saved:{})};
-        const settings=changes||importScope?checkedSettings(current):undefined;
+        const settings=changes||importScope||removal?checkedSettings(current):undefined;
+        if(movesRecords&&!settings)checkedSettings(current);
         await this.writeLocal(updated,remove.map(row=>row.id),[],settings);
       }else {
         const current=this.prefs();
-        const settings=changes||importScope?checkedSettings(current):null;
+        const settings=changes||importScope||removal||movesRecords?checkedSettings(current):null;
         await this.commitCloudRows(updated,settings,existing,remove);
       }
     });
@@ -285,7 +430,7 @@ export class Workspace {
       const {demoEntries} = await import('./demo');
       await this.writeLocal(demoEntries());
     }
-    await (await this.database).put('prefs',enabled,'demo');
+    await (await this.database.get()).put('prefs',enabled,'demo');
     this.demo.set(enabled);
   }
   async resetDemo() {
@@ -304,11 +449,37 @@ export class Workspace {
     return !!product&&(this.entries('risks').some(row=>row.values['status']!=='Archived'&&row.values['product']===product&&approvalBlocked(row.values))||
       checkCatalog&&this.entries('products').some(row=>row.id===product&&approvalBlocked(row.values)));
   }
-  private checkApproval(collection:string,values:Values,id?:string) {
-    const linked=values['product']||values['originProduct'];
-    if((collection==='products'||collection==='research')&&values['status']==='Approved'&&
-      (approvalBlocked(values)||this.hasLinkedApprovalBlock(linked||id,!!linked)))
-      throw new Error('Resolve the serious product risk or failed compliance review before approving.');
+  effectiveStatus(row:Entry) {
+    const status=String(row.values['status']??'Draft');
+    if(status!=='Approved'||!['products','research'].includes(row.collection))return status;
+    const origin=row.values['originProduct'];
+    const original=origin?this.entries('products').find(product=>product.id===origin):row;
+    return original&&original.values['status']==='Approved'&&this.assessResearch(original.values,original.id).canApprove?'Approved':'On hold';
+  }
+  private checkApproval(collection:string,values:Values,previous?:Entry) {
+    if(!['products','research'].includes(collection)||values['status']!=='Approved')return;
+    const assessment=this.assessResearch(values,previous?.id);
+    if(assessment.canApprove)return;
+    // Grandfather the raw historical status so users can complete a record incrementally.
+    // Its effective status remains On hold until the evidence qualifies.
+    if(previous?.values['status']==='Approved')return;
+    throw new Error('Approval on hold. '+assessment.reasons.join('. ')+'.');
+  }
+  async removeSheetRecords(scope:SheetRemoval,reset?:Partial<Preferences>|((current:Preferences)=>Partial<Preferences>)) {
+    if(!scope.id||scope.id===retainedSheetId)throw new Error('Choose a sheet or an orphan group.');
+    return this.updateHuntingSheet(reset,[],[],undefined,scope);
+  }
+  orphanGroups(collection:string) {
+    const groups=new Map<string,Entry[]>();
+    const sheets=this.prefs().huntingSheets;
+    for(const row of this.sheetEntries(collection)){
+      if(!orphanedSheet(row,sheets))continue;
+      const id=sheetMembership(row);
+      const records=groups.get(id)??[];
+      records.push(row);
+      groups.set(id,records);
+    }
+    return [...groups].map(([id,records])=>({id,records}));
   }
 
   save(collection:string,values:Values,previous?:Entry,attachment?:StoredFile,newId?:string) {
@@ -329,7 +500,10 @@ export class Workspace {
       }
       this.validate(collection, clean);
       this.checkRelationships(collection,clean,new Map(this.visible().map(row=>[row.id,row.collection])));
-      this.checkApproval(collection,clean,current?.id);
+      const sheet=clean['huntingSheetId'];
+      if(typeof sheet==='string'&&sheet!==retainedSheetId&&(!current||sheet!==current.values['huntingSheetId'])&&
+        !hasSavedSheet(collection,sheet,this.prefs().huntingSheets))throw new Error('This sheet was removed. Keep your draft and reopen it in an existing sheet.');
+      this.checkApproval(collection,clean,current);
       if (collection === 'products' || collection === 'research') clean['scoreVersion'] = this.prefs().scoreVersion;
       const snapshot=clean['sheetSnapshot']===true;
       if(collection==='orders'&&!snapshot){
@@ -356,7 +530,12 @@ export class Workspace {
       const rows=movement?[row,movement]:[row];
       if(collection==='courier-records'||collection==='orders')validateRemittanceLedger([...this.visible().filter(entry=>entry.id!==row.id),row]);
       if(attachment) await this.writeLocal(rows,[],[attachment]);
-      else if(this.mode()==='cloud')await this.commitCloudRows(rows,null,new Map(current?[[current.id,current]]:[]));
+      else if(this.mode()==='cloud'){
+        // Require the same preferences revision when writing to a custom sheet.
+        // This prevents a racing deletion from losing a newly added record's membership.
+        const settings=this.prefs().huntingSheets.some(item=>item.id===sheet)?this.prefs():null;
+        await this.commitCloudRows(rows,settings,new Map(current?[[current.id,current]]:[]));
+      }
       else await this.write(rows);
       return row;
     });
@@ -538,7 +717,7 @@ export class Workspace {
       if(error)throw error;
       return data;
     }
-    const file=await (await this.database).get('files',row.id);
+    const file=await this.database.run(database=>database.get('files',row.id));
     if(!file)throw new Error('This attachment is unavailable.');
     return file.data;
   }
@@ -549,7 +728,7 @@ export class Workspace {
     return data.user.id+'/'+id;
   }
   async backup(local=this.mode()==='local') {
-    const database=await this.database;
+    const database=await this.database.get();
     const transaction=database.transaction(['entries','files','prefs'],'readonly');
     const [records,storedFiles,settings]=await Promise.all([
       local ? transaction.objectStore('entries').getAll() : this.cloudRows(),
@@ -632,7 +811,7 @@ export class Workspace {
       let movementTime = this.nextMovementTime(existing);
       const accepted = rows.filter(row => {
         this.validate(row.collection,row.values);
-        if(spreadsheet)this.checkApproval(row.collection,row.values,row.id);
+        if(spreadsheet)this.checkApproval(row.collection,row.values,undefined);
         const signature = signatureFor(row);
         const existingId = replace ? undefined : signatures.get(signature);
         if (ids.has(row.id)) return false;
@@ -714,11 +893,13 @@ export class Workspace {
     });
     if(error)throw error;
     if(account!==this.accountId)throw new Error('The cloud session changed. Sign in and refresh.');
+    this.cloudRevision++;
     this.preferencesVersion=data;
     if(settings)this.prefs.set(settings);
     const replaced=new Set([...rows,...remove].map(row=>row.id));
     this.cloudRows.update(current=>[...current.filter(row=>!replaced.has(row.id)),...rows]);
     this.lastSync.set(new Date().toISOString());
+    this.channel?.postMessage({cloud:account});
   }
   private mergeCloudPreferences(incoming:Preferences):Preferences {
     const current=this.prefs();
@@ -743,33 +924,36 @@ export class Workspace {
       const {error} = await this.client.from('workspace_entries').delete().in('id',remove);
       if (error) throw error;
     }
+    this.cloudRevision++;
     const changed=new Map(rows.map(row=>[row.id,row]));
     const deleted=new Set(remove);
     this.cloudRows.update(current=>[...current.filter(row=>!changed.has(row.id)&&!deleted.has(row.id)),...rows]);
+    this.channel?.postMessage({cloud:this.accountId});
   }
   private async writeLocal(rows:Entry[],remove:string[] = [],files:StoredFile[] = [],preferences?:Preferences,clearAttachments:string[]=[]){
-    const database = await this.database;
-    const transaction = database.transaction(['entries','files','prefs'],'readwrite',{durability:'strict'});
+    const transaction=await this.database.run(async database=>database.transaction(['entries','files','prefs'],'readwrite',{durability:'strict'}));
     const entries=transaction.objectStore('entries'), attachments=transaction.objectStore('files');
     await Promise.all([...rows.map(row=>entries.put(row)),...remove.flatMap(id=>[entries.delete(id),attachments.delete(id)]),
       ...clearAttachments.map(id=>attachments.delete(id)),...files.map(file=>attachments.put(file)),
       ...(preferences?[transaction.objectStore('prefs').put(preferences,'settings')]:[]),transaction.done]);
-    if(preferences) this.prefs.set(preferences);
-    this.local.set(await database.getAll('entries'));
-    this.channel?.postMessage('entries');
+    this.localRead++;
+    if(preferences)this.prefs.set(preferences);
+    const replaced=new Set([...rows.map(row=>row.id),...remove]);
+    this.local.update(current=>[...current.filter(row=>!replaced.has(row.id)),...rows]);
+    this.channel?.postMessage('local');
   }
   private serial<T>(operation:()=>Promise<T>):Promise<T> {
     const mode=this.mode(), owner=this.accountId;
     const next = this.queue.then(async ()=>{
       if(mode!==this.mode()||owner!==this.accountId)throw new Error('Workspace changed. Reopen the record before saving.');
       if(mode==='cloud') {
-        await this.refresh();
+        await this.refreshCloud();
         if(mode!==this.mode()||owner!==this.accountId)throw new Error('Cloud session changed. Sign in again.');
         return operation();
       }
       if(!navigator.locks)return operation();
       return await navigator.locks.request('tradelens-write',async ()=>{
-        this.local.set(await (await this.database).getAll('entries'));
+        await this.reloadLocal();
         return operation();
       });
     });
@@ -855,11 +1039,11 @@ export class Workspace {
     this.cloudRows.set([]);
     this.prefs.set(defaults);
     this.localChosen.set(false);
-    await (await this.database).put('prefs','cloud','mode');
+    await (await this.database.get()).put('prefs','cloud','mode');
   }
   async enterLocal() {
     this.sessionExpired.set(false);
-    const database=await this.database;
+    const database=await this.database.get();
     const saved=await database.get('prefs','settings');
     this.prefs.set({...defaults,...(isObject(saved)?saved:{})});
     this.mode.set('local');
@@ -873,11 +1057,16 @@ export class Workspace {
     this.mode.set('cloud');
     this.localChosen.set(false);
     this.demo.set(false);
-    const database = await this.database;
+    const database = await this.database.get();
     await Promise.all([database.put('prefs','cloud','mode'),database.put('prefs',false,'demo')]);
   }
-  async refresh() {
-    const account=this.accountId;
+  refresh() {
+    const next=this.queue.then(()=>this.refreshCloud());
+    this.queue=next.then(()=>undefined,()=>undefined);
+    return next;
+  }
+  private async refreshCloud() {
+    const account=this.accountId, revision=this.cloudRevision, mode=this.mode();
     try {
       if(!account||!this.client||!this.online())throw new Error('Reconnect to synchronize your cloud workspace.');
       const [rows,result]=await Promise.all([
@@ -886,6 +1075,7 @@ export class Workspace {
       ]);
       if(result.error)throw result.error;
       if(account!==this.accountId)throw new Error('Cloud session changed. Sign in again.');
+      if(revision!==this.cloudRevision||mode!==this.mode())return;
       this.prefs.set(result.data?backupPreferences(result.data.settings):defaults);
       this.preferencesVersion=result.data?.version??0;
       this.cloudRows.set(rows);
@@ -930,7 +1120,7 @@ export class Workspace {
     if (this.mode() !== 'cloud') throw new Error('Open the cloud workspace first.');
     await this.refresh();
     const rows=this.local().filter(row=>!row.demo);
-    const database=await this.database;
+    const database=await this.database.get();
     const [files,settings]=await Promise.all([database.getAll('files'),database.get('prefs','settings')]);
     const accepted=await this.importEntries(rows,{migration:true,files,preferences:settings?backupPreferences(settings):undefined});
     return {accepted,skipped:rows.length-accepted};

@@ -25,8 +25,9 @@
         <button class="menu-item" type="button" (click)="tools.open=false;togglePanel('filters')">Filters</button>
         <button class="menu-item" type="button" (click)="tools.open=false;togglePanel('bulk')" [disabled]="!selected().length">Bulk edit</button>
         <button class="menu-item" type="button" (click)="tools.open=false;undo()" [disabled]="!previousDrafts()">Undo last bulk change</button>
+        @if(orphanGroups().length){<button class="menu-item" type="button" (click)="tools.open=false;togglePanel('orphans')">Review orphaned records…</button>}
         @if(sheet().id!==baseSheet().id){
-          <button class="menu-item" type="button" (click)="tools.open=false;deleteSheet()" [disabled]="!canDeleteSheet()">Delete sheet…</button>
+          <button class="menu-item" type="button" (click)="tools.open=false;togglePanel('delete')" [disabled]="!canDeleteSheet()">Delete sheet…</button>
         }
       </div>
     </details>
@@ -63,7 +64,7 @@
           <button class="button" (click)="renameSheet()">Rename current sheet</button>
           @if(sheet().id!==baseSheet().id){
             <button class="button" (click)="archiveSheet(sheet())">Archive current sheet</button>
-            <button class="button danger-button" (click)="deleteSheet()" [disabled]="!canDeleteSheet()">Delete current sheet</button>
+            <button class="button danger-button" (click)="togglePanel('delete')" [disabled]="!canDeleteSheet()">Delete current sheet</button>
           }
         </div>
         <div class="inline-actions"><input class="control" aria-label="Custom template name" [(ngModel)]="templateName" placeholder="Custom template name">
@@ -72,6 +73,40 @@
           <p class="muted">Record copies are snapshots for reference. They are excluded from stock, order and finance totals.</p>
         }
         <details><summary>Archived sheets</summary><div class="inline-actions">@for(item of sheetList();track item.id){@if(item.archived){<button class="button" (click)="archiveSheet(item)">Restore {{item.name}}</button>}}</div></details>
+      </section>
+    }
+    @case('delete'){
+      <section class="subpanel hunting-settings" aria-label="Delete sheet">
+        <h2>Delete {{sheet().name}}</h2>
+        <p>{{deletionRecords().length}} associated records, including archived records. Records in other sheets are kept.</p>
+        @if(!canRemoveRecords()&&deletionRecords().length){<p class="muted">Posted orders, returns and stock movements must be preserved.</p>}
+        <div class="inline-actions">
+          <button class="button" (click)="deleteSheet(true)" [disabled]="!canDeleteSheet()">Delete sheet only and keep records</button>
+          @if(canRemoveRecords()&&deletionRecords().length){<button class="button danger-button" (click)="deleteSheet(false)" [disabled]="!canDeleteSheet()">Delete sheet and records…</button>}
+          <a class="button" routerLink="/settings">Open backup settings</a>
+          <button class="button" (click)="togglePanel('delete')">Cancel</button>
+        </div>
+      </section>
+    }
+    @case('orphans'){
+      <section class="subpanel hunting-settings" aria-label="Review orphaned records">
+        <h2>Orphaned records</h2>
+        <p>These records point to deleted sheets. Review a group before deciding whether to keep or delete its records.</p>
+        @if(selectedOrphan();as group){
+          <label class="field">Original sheet group
+            <select class="control" [ngModel]="group.id" (ngModelChange)="chooseOrphan($event)">
+              @for(item of orphanGroups();track item.id){<option [value]="item.id">{{item.records.length}} records · {{item.records[0].values['name']}} · {{item.id}}</option>}
+            </select>
+          </label>
+          <details><summary>Review all {{group.records.length}} record names</summary>
+            <ul>@for(row of group.records;track row.id){<li>{{row.values['name']}} · {{row.values['market']||row.values['status']||row.id}}</li>}</ul>
+          </details>
+          <div class="inline-actions">
+            <button class="button" (click)="cleanOrphan(true)" [disabled]="saving()||!!changes().length">Keep records without a sheet</button>
+            @if(canRemoveRecords()){<button class="button danger-button" (click)="cleanOrphan(false)" [disabled]="saving()||!!changes().length">Permanently delete {{group.records.length}} records…</button>}
+            <a class="button" routerLink="/settings">Open backup settings</a>
+          </div>
+        } @else {<p class="muted">No orphaned records.</p>}
       </section>
     }
     @case('columns'){
@@ -492,7 +527,7 @@
                 @switch(column.kind){
                   @case('output'){<span class="sheet-metric" [title]="costingHint(column,row.values,row.result)" [class.error-text]="(numeric(metric(column,row.values,row.result,row.metrics,row.previous?.id))??0)<0">{{displayMetric(column,row.values,row.result,row.currency,row.metrics,row.previous?.id)}}</span>}
                   @case('dropdown'){
-                    <div class="hunting-select"><select class="control sheet-input" [attr.aria-label]="column.label" [attr.data-column]="column.key" [ngModel]="row.values[column.key]??''" (ngModelChange)="change(row,column.key,$event)" [disabled]="saving()">
+                    <div class="hunting-select"><select class="control sheet-input" [attr.aria-label]="column.label" [attr.data-column]="column.key" [ngModel]="sheetCellValue(row,column)" (ngModelChange)="change(row,column.key,$event)" [disabled]="saving()">
                       <option value="">Choose</option>
                       @if(row.values[column.key]&&!column.options?.includes($any(row.values[column.key]))){<option [value]="row.values[column.key]">{{row.values[column.key]}}</option>}
                       @for(option of column.options;track option){<option [value]="option">{{option}}</option>}

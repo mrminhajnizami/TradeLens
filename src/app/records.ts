@@ -191,6 +191,7 @@ export class Records {
       this.display(row,key).toLowerCase().includes(value.toLowerCase());
   }
   private raw(row:Entry,key:string):Value|undefined {
+    if(key==='status'&&['products','research'].includes(row.collection))return this.store.effectiveStatus(row);
     if (key==='created'||key==='updated') return row[key];
     if (key==='available'||key==='reserved') return this.store.stock(row.id)?.[key];
     if (key==='score'){

@@ -1,6 +1,6 @@
 import { moduleTemplates, pakistanTemplate, sheetModules } from './sheet-modules';
 import { currencies, markets, platforms, statuses, type Entry, type Value, type Values } from './model';
-import { productCostColumns, productCriteria } from './product-selection';
+import { marketValidationColumns, productCostColumns, productCriteria } from './product-selection';
 import { normalizedOption } from './dropdown-import';
 export { normalizedOption } from './dropdown-import';
 
@@ -12,7 +12,7 @@ export interface SheetColumn {
   formula?:{left:string; operator:'+'|'-'|'*'|'/'; right:string};
 }
 export interface HuntingConfig {
-  id:string; name:string; template:string; defaults:Values; columns:SheetColumn[]; archived?:boolean;
+  id:string; name:string; template:string; defaults:Values; columns:SheetColumn[]; archived?:boolean; shippingLayoutReviewed?:boolean;
   filters?:{key:string; operator:'contains'|'equals'|'gte'|'lte'|'empty'; value:string}[];
   filter?:{key:string; value:string}; sort?:{key:string; descending:boolean};
 }
@@ -29,10 +29,11 @@ export const productColumns=[
   field('cost','Source price','currency'),field('price','Sale price','currency'),field('currency','Currency','dropdown',currencies),
   field('marketRate','Marketplace fee (%)','percentage'),field('marketplaceFee','Marketplace fee / unit','output'),
   field('unit','Profit / unit','output'),field('roi','ROI (%)','output'),field('adRate','Ad rate (%)','percentage'),field('notes','Notes','notes'),
-  field('marketplaceAmount','Marketplace fee amount override','currency'),field('shipping','Shipping','currency'),
+  field('marketplaceAmount','Marketplace fee amount override','currency'),field('shipping','Supplier shipping','currency'),
+  field('shippingRevenue','Customer shipping revenue','currency'),field('fulfillmentCost','Fulfillment cost','currency'),
   field('tax','Taxes','currency'),field('taxRate','Tax rate (%)','percentage'),field('fixedFee','Fixed marketplace fee','currency'),
   field('internationalRate','International fee (%)','percentage'),field('paymentRate','Payment processing fee (%)','percentage'),
-  field('paymentFixed','Payment fixed fee','currency'),field('adCost','Fixed advertising','currency'),field('landed','Landed cost','output'),
+  field('paymentFixed','Payment fixed fee','currency'),field('adCost','Fixed advertising','currency'),field('landed','Total landed cost','output'),
   field('advertisingTotal','Advertising cost / unit','output'),field('totalCost','Expenses / unit','output'),field('margin','Profit margin (%)','output'),
   field('breakEven','Break-even price','output'),field('targetMargin','Target profit margin (%)','percentage'),
   field('targetPrice','Target listing price','output'),field('minimumProfitPrice','Minimum profitable price','output'),field('costingReviewed','Costs reviewed','checkbox'),field('sales','Monthly sales','number'),field('last30','Last 30-day sales','number'),field('soldListings','Sold listings','number'),field('lifetime','Lifetime sales','number'),
@@ -52,6 +53,7 @@ const competitorColumns=[{...field('name','Competitor name'),required:true,pinne
   field('platform','Marketplace','dropdown',platforms),field('market','Target country','dropdown',markets),field('currency','Currency','dropdown',currencies),
   field('price','Sale price','currency'),field('sales','Recent sales','number'),field('feedback','Seller feedback (%)','percentage'),field('date','Research date','date'),field('notes','Notes','notes')];
 const ebay = productColumns.slice(0,12).map(column=>column.key);
+const ebayShipping=['shipping','shippingRevenue','fulfillmentCost','landed'];
 const shopify=['name','supplierUrl','competitorUrl','url','currency','cost','price','shipping','paymentRate','platformCost','adCost','acquisitionCost','unit','roi','margin','notes'];
 const extendedTemplates=[pakistanTemplate,...sheetModules.flatMap(module=>moduleTemplates(module.id))];
 interface SheetTemplate {
@@ -59,7 +61,7 @@ interface SheetTemplate {
   filter?:{key:string;value:string}; columns?:SheetColumn[]; defaults?:Values;
 }
 export const sheetTemplates:SheetTemplate[]=[
-  {id:'ebay',name:'eBay Product Hunting',collection:'products',visible:ebay,platform:'eBay',filter:{key:'platform',value:'eBay'}},
+  {id:'ebay',name:'eBay Product Hunting',collection:'products',visible:[...ebay.slice(0,5),...ebayShipping,...ebay.slice(5)],platform:'eBay',filter:{key:'platform',value:'eBay'}},
   {id:'shopify',name:'Shopify Product Hunting',collection:'products',visible:shopify,platform:'Shopify',filter:{key:'platform',value:'Shopify'}},
   {id:'amazon',name:'Amazon Product Research',collection:'products',visible:['name','supplierUrl','url','currency','cost','price','marketRate','unit','roi','last30','notes'],platform:'Amazon',filter:{key:'platform',value:'Amazon'}},
   {id:'generic',name:'Generic E-commerce Research',collection:'products',visible:ebay.filter(key=>key!=='marketplaceFee')},
@@ -90,7 +92,7 @@ const productEvidenceColumns:SheetColumn[]=[
 ];
 export function withProductHuntingColumns(columns:SheetColumn[]) {
   const merged=[...columns];
-  for(const column of [...productCriteria,...productAssessmentColumns,...productCostColumns,...productEvidenceColumns]){
+  for(const column of [...productCriteria,...productAssessmentColumns,...productCostColumns,...productEvidenceColumns,...marketValidationColumns]){
     if(merged.some(current=>current.key===column.key))continue;
     let label=column.label, suffix=2;
     const normalized=(text:string)=>text.toLowerCase().replace(/[^\p{L}\p{N}]/gu,'');
@@ -120,6 +122,7 @@ export function templateColumns(id:string):SheetColumn[] {
 export function makeSheet(templateId:string,id:string,name:string):HuntingConfig {
   const template=sheetTemplate(templateId);
   return {id,name,template:template.id,columns:templateColumns(template.id),
+    ...(template.id==='ebay'?{shippingLayoutReviewed:true}:{}),
     ...(template.id==='pakistan'?{sort:{key:'researchRank',descending:false}}:{}),defaults:{
     ...(template.platform?{platform:template.platform}:{}),
     ...template.defaults,
@@ -129,7 +132,32 @@ export function makeSheet(templateId:string,id:string,name:string):HuntingConfig
 export const examplePreset:SheetPreset={id:'example-ebay-usa',name:'eBay USA (example)',source:'Illustrative assumptions supplied for this workspace. Verify for your category.',verified:'',
   values:{platform:'eBay',market:'USA',currency:'USD',marketRate:13.6,adRate:12,fixedFee:0.4}};
 export const defaultHuntingSheet=makeSheet('ebay','main','eBay Product Hunting');
+export function savedSheetColumns(sheet:HuntingConfig) {
+  if(sheet.template!=='ebay'||sheet.shippingLayoutReviewed)return sheet.columns;
+  const defaults=templateColumns('ebay');
+  const columns=sheet.columns.map(column=>ebayShipping.includes(column.key)?{
+    ...column,hidden:false,label:column.key==='shipping'&&column.label==='Shipping'?'Supplier shipping':
+      column.key==='landed'&&column.label==='Landed cost'?'Total landed cost':column.label,
+  }:column);
+  const missing=defaults.filter(column=>ebayShipping.includes(column.key)&&!columns.some(existing=>existing.key===column.key));
+  const insertAt=columns.findIndex(column=>column.key==='price')+1;
+  return [...columns.slice(0,insertAt),...missing,...columns.slice(insertAt)];
+}
+
 export const membershipKey='huntingSheetId';
+export const retainedSheetId='retained-without-sheet';
+const builtInCollections=new Map<string,string>([
+  ['main','products'],['default-stock-purchases','movements'],['default-courier-remittance','courier-records'],
+  ...sheetModules.map(module=>['default-'+module.id,moduleTemplates(module.id)[0].collection] as [string,string]),
+]);
+export function hasSavedSheet(collection:string,id:string,sheets:HuntingConfig[]) {
+  return builtInCollections.get(id)===collection||sheets.some(sheet=>sheet.id===id&&sheetTemplate(sheet.template).collection===collection);
+}
+export function orphanedSheet(row:Entry,sheets:HuntingConfig[]) {
+  const id=sheetMembership(row);
+  return !!id&&id!==retainedSheetId&&!hasSavedSheet(row.collection,id,sheets);
+}
+
 export function sheetMembership(row:Entry) {
   return String(row.values[membershipKey]??(row.collection==='products'?defaultHuntingSheet.id:''));
 }

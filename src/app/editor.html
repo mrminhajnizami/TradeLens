@@ -77,12 +77,13 @@
         }
         <dl class="metrics-list"><dt>Profit per unit</dt><dd>{{amount(result.unit,values()['currency'])}}</dd><dt>Net profit</dt><dd>{{amount(result.net,values()['currency'])}}</dd>
         <dt>Margin</dt><dd>{{result.margin===null?'Not evaluated':result.margin.toFixed(1)+'%'}}</dd><dt>ROI</dt><dd>{{result.roi===null?'Not evaluated':result.roi.toFixed(1)+'%'}}</dd>
+        <dt>Total landed cost per unit</dt><dd>{{amount(result.landedPerUnit,values()['currency'])}}</dd>
         <dt>Break-even price</dt><dd>{{amount(result.breakEven,values()['currency'])}}</dd>
           <dt>Minimum profitable price</dt><dd>{{amount(result.minimumProfitPrice,values()['currency'])}}</dd>
           <dt>Target-margin price</dt><dd>{{amount(result.targetPrice,values()['currency'])}}</dd>
           <dt>Estimated damage allowance per sale</dt><dd>{{result.damageAllowance===null?'Not estimated':amount(result.damageAllowance,values()['currency'])}}</dd>
           <dt>Return allowance per sale</dt><dd>{{result.returnAllowance===null?'Not estimated':amount(result.returnAllowance,values()['currency'])}}</dd></dl>
-          <p class="muted">Return allowance uses the manual amount or the expected return rate multiplied by net loss per return. Enter only damage costs outside that allowance.</p>
+          <p class="muted">Enter zero for reviewed costs that do not apply. Fulfillment cost overrides the outbound courier charge. Return allowance uses the manual amount or the expected return rate multiplied by net loss per return. Enter only damage costs outside that allowance.</p>
       } @else {<p class="muted">Enter a selling price and a supplier cost to calculate an estimate.</p>}
       </section>
     }
@@ -95,6 +96,14 @@
           <dt>Sales per active listing</dt><dd>{{decision().demandRatio?.toFixed(2) ?? 'Not evaluated'}}</dd>
           <dt>Demand trend</dt><dd>{{text(values()['trend'],'Not recorded')}}</dd></dl>
         <h3>{{decision().verdict}}</h3><p>{{decision().action}}</p>
+        @let market = decision().market;
+        <dl class="metrics-list">
+          <dt>Base delivered price</dt><dd>{{amount(market.baseDelivered,values()['currency'])}}</dd>
+          <dt>Maximum acceptable source cost</dt><dd>{{amount(decision().costingComplete?(market.base?.maxCost??null):null,values()['currency'])}}</dd>
+          <dt>Base profit margin</dt><dd>{{decision().costingComplete&&market.base?.margin!=null?market.base!.margin!.toFixed(1)+'%':'Not evaluated'}}</dd>
+          <dt>Downside profit margin</dt><dd>{{decision().costingComplete&&market.downside?.margin!=null?market.downside!.margin!.toFixed(1)+'%':'Not evaluated'}}</dd>
+        </dl>
+        <p class="muted">Base price uses the lower of your planned delivered price and the comparable competitor’s. Enter a lower delivered price to see a downside scenario.</p>
         @if(decision().missing.length){<p class="muted">Still needed · {{decision().missing.join(', ')}}</p>}
         @if (decision().approvalBlocked) {<p class="form-error">Approval blocked by a serious product risk or failed compliance review.</p>}
         <dl class="metrics-list">@for (item of rating().breakdown;track item.key) {<dt>{{item.label}} <small>(weight {{item.weight}})</small></dt><dd>{{item.points===null?'Missing':item.points.toFixed(1)+' / '+item.weight}}</dd>}</dl>

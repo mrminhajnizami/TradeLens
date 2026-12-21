@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { competitorAssessment, productPrefill, qualityLabel, researchAssessment, storeAgeMonths, supplierAssessment } from '../src/app/decision.ts';
+import { approvedEvidence } from './reliability-fixtures.ts';
 import { profit } from '../src/app/finance.ts';
 
 const costs={price:39.99,cost:12,shipping:3,currency:'USD',marketRate:13.6,fixedFee:0.4,costingReviewed:true};
 const evidence={
-  ...costs,sales:120,activeListings:40,supplierRating:85,supplierValidated:true,delivery:7,priceStability:85,
+  ...costs,...approvedEvidence,sales:120,activeListings:40,supplierRating:85,supplierValidated:true,delivery:7,priceStability:85,
   productWeightG:200,productLengthCm:20,productWidthCm:12,productHeightCm:4,fragilityRisk:'Low',
   expectedReturnRate:2,returnLossPerUnit:5,damageAllowance:0,supplierStockStability:'Stable',
   videoAdPotential:'High',productComplexity:'Low',variationCount:2,seasonalDependency:'Low',productComplianceRisk:'Low',
@@ -14,8 +15,8 @@ const evidence={
 
 test('high estimated profit alone has a provisional score and no approval recommendation',()=>{
   const result=researchAssessment({price:39.99,cost:12,currency:'USD',soldListings:18});
-  assert.equal(result.quality.value,25);
-  assert.equal(qualityLabel(result.quality),'25 / 100 · Provisional');
+  assert.equal(result.quality.value,null);
+  assert.equal(qualityLabel(result.quality),'Not evaluated');
   assert.equal(result.sales,null);
   assert.equal(result.demandRatio,null);
   assert.equal(result.costingComplete,false);
@@ -43,7 +44,7 @@ test('complete evidence, unknown evidence, and observed zero lead to different d
 test('financial gates distinguish review, small margins, and losses',()=>{
   assert.equal(researchAssessment({...evidence,price:20}).verdict,'Low profitability');
   assert.equal(researchAssessment({...evidence,price:5}).estimate!.unit<0,true);
-  assert.equal(researchAssessment({...evidence,price:5,costingReviewed:false}).verdict,'Low estimated profitability');
+  assert.equal(researchAssessment({...evidence,price:5,costingReviewed:false}).verdict,'Insufficient research');
   assert.equal(researchAssessment({...evidence,shipping:null}).costingComplete,false);
   assert.equal(researchAssessment({...evidence,shipping:0,marketRate:0}).costingComplete,true);
   assert.equal(profit({price:25,cost:12,marketRate:10,adRate:4})?.minimumProfitPrice,13.96);
@@ -68,4 +69,45 @@ test('supplier and competitor observations retain zero values and unknown ages',
   assert.equal(supplierAssessment({moq:100,rating:100}).verification,'Not recorded');
   assert.deepEqual(competitorAssessment({price:12,shipping:0,sales:0}),{age:null,delivered:12,sales:0});
   assert.equal(competitorAssessment({price:12}).delivered,null);
+});
+
+test('market-first approval caps the listing at the comparable delivered price',()=>{
+  const priced={...evidence,price:40,cost:10,shipping:2,shippingRevenue:4,fulfillmentCost:3,courierCost:7,
+    marketRate:10,fixedFee:0,competitorDeliveredPrice:36,downsideDeliveredPrice:30,expectedReturnRate:0};
+  const result=researchAssessment(priced);
+  assert.equal(result.market.baseDelivered,36);
+  assert.equal(result.market.base!.unit,17.4);
+  assert.equal(result.market.base!.margin,48.333333333333336);
+  assert.equal(result.market.downside!.margin,40);
+  assert.equal(result.market.base!.maxCost,20.2);
+  assert.equal(result.market.base!.landedPerUnit,12);
+  assert.equal(result.market.base!.breakEven,12.67);
+  assert.equal(result.market.base!.targetPrice,17.43);
+  assert.ok(Math.abs(result.market.base!.roi!-116)<0.000001);
+  assert.equal(result.canApprove,true);
+
+  const tooExpensive=researchAssessment({...priced,status:'Approved',cost:30});
+  assert.equal(tooExpensive.canApprove,false);
+  assert.equal(tooExpensive.verdict,'Low profitability');
+  assert.match(tooExpensive.reasons.join(' '),/below the target/);
+  const notComparable=researchAssessment({...priced,status:'Approved',exactSkuMatch:false});
+  assert.equal(notComparable.market.base,null);
+  assert.equal(notComparable.canApprove,false);
+  assert.ok(notComparable.reasons.includes('Confirmed exact SKU match'));
+  assert.equal(researchAssessment({...priced,quotationConfirmed:false}).canApprove,false);
+  assert.equal(researchAssessment({...priced,source:null}).canApprove,false);
+  assert.equal(researchAssessment({...priced,downsideDeliveredPrice:50}).canApprove,false);
+});
+
+test('unknown shipping and fulfillment remain incomplete even when the preliminary estimate is positive',()=>{
+  const candidate={...evidence,shipping:0};
+  assert.equal(researchAssessment(candidate).canApprove,true);
+  for(const field of ['shipping','shippingRevenue','fulfillmentCost','packaging','tax','damageAllowance','adRate','returnLossPerUnit']){
+    const result=researchAssessment({...candidate,status:'Approved',[field]:null});
+    assert.equal(result.costingComplete,false,field);
+    assert.equal(result.canApprove,false,field);
+    assert.ok(result.estimate!.unit>0,field);
+    assert.equal(result.quality.breakdown.find(factor=>factor.key==='profit')!.points,null,field);
+  }
+  assert.equal(researchAssessment({...candidate,fulfillmentCost:null,courierCost:0}).canApprove,true);
 });

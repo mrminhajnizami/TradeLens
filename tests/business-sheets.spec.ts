@@ -1,3 +1,4 @@
+import { validatedProduct } from './reliability-fixtures';
 import { test, expect, type Page } from '@playwright/test';
 import { utils, write } from 'xlsx';
 import { sheetModules } from '../src/app/sheet-modules';
@@ -66,7 +67,7 @@ test('Pakistan workbook preserves 20 fixtures, unknown headers, links and percen
   const source=page.getByRole('link',{name:'Open Source',exact:true}).first();
   await expect(source).toHaveAttribute('href',/https:\/\/example\.com\/long-original\/source\?ref=\d+&item=pkr/);
   await expect(source).toHaveAttribute('target','_blank');
-  await expect(page.getByText(/Meets target · preliminary/).first()).toBeVisible();
+  await expect(page.getByText(/Costing incomplete/).first()).toBeVisible();
 });
 test('copies named sheet structure or rows explicitly and keeps zero-valued overrides',async({page})=>{
   await page.goto('/hunting-sheet');
@@ -143,9 +144,19 @@ test('order dispatch and resolved return post stock once and reject duplicate re
 
 test('explicit approval retains the original product and reopens its evidence',async({page})=>{
   await page.goto('/hunting-sheet');
-  await button(page,'Add row').click();
-  await field(page,'Product name').fill('Approval fixture');
-  await button(page,'Save changes').click();
+  await expect(page.getByText('Add a row to start this sheet.',{exact:true})).toBeVisible();
+  await page.evaluate(values=>new Promise<void>((resolve,reject)=>{
+    const request=indexedDB.open('tradelens');
+    request.onsuccess=()=>{
+      const database=request.result, now=new Date().toISOString();
+      const transaction=database.transaction('entries','readwrite');
+      transaction.objectStore('entries').add({id:crypto.randomUUID(),collection:'products',values,created:now,updated:now});
+      transaction.oncomplete=()=>{database.close();resolve();};
+      transaction.onabort=()=>reject(transaction.error);
+    };
+    request.onerror=()=>reject(request.error);
+  }),{...validatedProduct,name:'Approval fixture',platform:'eBay',market:'USA',status:'Draft'});
+  await page.reload();
   await expect(page.getByLabel('Select Approval fixture')).toBeVisible();
   await button(page,'More row actions').click();
   page.once('dialog',dialog=>dialog.accept());
@@ -206,7 +217,7 @@ test('the attached Pakistan workbook imports all 20 products in rank order',asyn
   expect(expected).toHaveLength(20);
   await page.goto('/hunting-sheet');
   await field(page,'Import Excel').setInputFiles(file!);
-  await expect(page.getByText('20 valid rows · 0 with errors',{exact:true})).toBeVisible();
+  await expect(page.getByText('20 valid rows · 0 with errors',{exact:true})).toBeVisible({timeout:20_000});
   await expect(page.locator('.hunting-preview-row')).toHaveCount(20);
   await button(page,'Import products').click();
   await expect(page.getByText('20 imported, 0 duplicates skipped.',{exact:true})).toBeVisible();

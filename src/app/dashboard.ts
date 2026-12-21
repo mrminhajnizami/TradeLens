@@ -8,7 +8,7 @@ import { amount, dateOnly, enumValue, flags, markets, number, statuses, type Ent
 import { financialPeriod, stockMetrics } from './operations';
 import { profit } from './finance';
 import { monthlySales, qualityLabel } from './decision';
-import { defaultHuntingSheet, sheetMembership, sheetTemplate } from './sheet-config';
+import { defaultHuntingSheet, hasSavedSheet, sheetMembership, sheetTemplate } from './sheet-config';
 
 const statusColors:Record<string,string> = {Approved:'#55c96a',Researching:'#a0e5da',Rejected:'#8097c0','On hold':'#d0dbea',Draft:'#b6c2cf',Shortlisted:'#4fa8c0',Listed:'#209d88','Needs more information':'#e8b765'};
 const marketColors = ['#36b7b0','#62cdc6','#008b80','#b9e9e6','#65a5b7','#95d4c5'];
@@ -44,7 +44,9 @@ export class Dashboard {
   private readonly selectedSheet = signal('');
   readonly sheet = computed(()=>this.sheetOptions().find(sheet=>sheet.id===this.selectedSheet())?.id??'');
   readonly products = computed(()=>this.store.entries('products').filter(row =>
-    row.values['status']!=='Archived'&&(!this.sheet()||sheetMembership(row)===this.sheet())));
+    row.values['status']!=='Archived'&&hasSavedSheet('products',sheetMembership(row),this.store.prefs().huntingSheets)&&
+    (!this.sheet()||sheetMembership(row)===this.sheet())));
+  readonly productMarkets=computed(()=>[...new Set(this.products().map(row=>enumValue(row.values['market'])).filter(Boolean))].sort());
   readonly recent = computed(()=>this.products().filter(row => this.inPeriod(row)));
   readonly suppliers = computed(()=>this.store.entries('suppliers').filter(row => this.inPeriod(row)));
   readonly decisions = computed(()=>new Map(this.products().map(row=>[row.id,this.store.assessResearch(row.values,row.id)])));
@@ -76,7 +78,7 @@ export class Dashboard {
   readonly statusRows = computed(() => {
     const counts = new Map<string,number>();
     for (const row of this.recent()) {
-      const status = enumValue(row.values['status'],'Draft');
+      const status = this.statusFor(row);
       counts.set(status,(counts.get(status) ?? 0) + 1);
     }
     return ['Approved','Researching','Rejected','On hold',...statuses.filter(status => !['Approved','Researching','Rejected','On hold'].includes(status))]
@@ -112,7 +114,7 @@ export class Dashboard {
       if (age >= 0 && age <= days) {
         const bucket = Math.max(0,Math.min(buckets-1,buckets-1-Math.floor(age*buckets/days)));
         hunted[bucket]++;
-        if (row.values['status'] === 'Approved') approved[bucket]++;
+        if (this.statusFor(row) === 'Approved') approved[bucket]++;
       }
     }
     const labels = Array.from({length:buckets},(_,index) => days===7 ? dateOnly(new Date(Date.now()-(6-index)*86_400_000)).slice(5) :
@@ -125,9 +127,9 @@ export class Dashboard {
   readonly kpis = computed(() => {
     const current = this.recent(), previous = this.products().filter(row=>this.inPeriod(row,true));
     const currentSuppliers = this.suppliers(), previousSuppliers = this.store.entries('suppliers').filter(row=>this.inPeriod(row,true));
-    const approved = (rows:Entry[])=>rows.filter(row=>row.values['status']==='Approved').length;
+    const approved = (rows:Entry[])=>rows.filter(row=>this.statusFor(row)==='Approved').length;
     const margin = (rows:Entry[])=>{
-      const margins = rows.map(row=>profit(row.values)?.margin).filter((value):value is number=>value!=null);
+      const margins = rows.map(row=>{const assessment=this.decisions().get(row.id);return assessment?.costingComplete?assessment.market.base?.margin:null;}).filter((value):value is number=>value!=null);
       return margins.length ? margins.reduce((sum,value)=>sum+value,0)/margins.length : null;
     };
     const change = (value:number, base:number) => base > 0 ? (value-base)/base*100 : null;
@@ -193,7 +195,7 @@ export class Dashboard {
     const search = this.search().trim().toLowerCase();
     const {key,asc} = this.sort();
     return this.recent().filter(row => (!this.market() || row.values['market'] === this.market()) &&
-      (!this.status() || this.status() === enumValue(row.values['status'],'Draft')) && (!search || this.label(row).toLowerCase().includes(search)))
+      (!this.status() || this.status() === this.statusFor(row)) && (!search || this.label(row).toLowerCase().includes(search)))
       .slice().sort((a,b) => {
         const left = this.sortValue(a,key);
         const right = this.sortValue(b,key);
@@ -212,12 +214,17 @@ export class Dashboard {
       this.page.set(0);
     });
     effect(()=>{
-      this.sheet();
-      this.page.set(0);
-      this.operationProduct.set('');
+      const selected=this.selectedSheet();
+      if(selected&&!this.sheet())this.selectedSheet.set('');
+      if(this.operationProduct()&&!this.products().some(row=>row.id===this.operationProduct()))this.operationProduct.set('');
+      if(this.market()&&!this.productMarkets().includes(this.market()))this.market.set('');
+      if(this.sheet()&&this.operationMarket()&&!this.productMarkets().includes(this.operationMarket()))this.operationMarket.set('');
+      if(this.status()&&!this.products().some(row=>this.statusFor(row)===this.status()))this.status.set('');
+      if(this.page()>=this.pages())this.page.set(this.pages()-1);
     });
   }
-  selectSheet(id:string) {this.selectedSheet.set(id);this.menu.set('');}
+  selectSheet(id:string) {this.selectedSheet.set(id);this.page.set(0);this.operationProduct.set('');this.menu.set('');}
+  statusFor(row:Entry) {return row.values['status']==='Approved'&&!this.decisions().get(row.id)?.canApprove?'On hold':enumValue(row.values['status'],'Draft');}
   private inPeriod(row:Entry,previous=false) {
     const days = periods[this.dateRange()];
     if (!days) return !previous;
@@ -234,6 +241,7 @@ export class Dashboard {
     if (key==='created') return row.created;
     if (key==='unit' || key==='margin') return this.net(row)?.[key];
     if (key==='score') return this.points(row);
+    if(key==='status')return this.statusFor(row);
     if(key==='sales')return monthlySales(row.values);
     return row.values[key];
   }

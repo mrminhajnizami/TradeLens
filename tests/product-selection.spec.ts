@@ -54,7 +54,7 @@ test('product criteria import, filter, persist and export, and serious complianc
   await page.goto('/dashboard');
   await button(page,'Actions for Bulky product').click();
   await page.locator('label').filter({hasText:'Update status'}).getByRole('combobox').selectOption('Approved');
-  await expect(page.getByText('Resolve the serious product risk or failed compliance review before approving.')).toBeVisible();
+  await expect(page.getByText(/Approval on hold\. Resolve the serious compliance or risk issue/)).toBeVisible();
 });
 
 test('settings expose and save the eight scoring weights',async({page})=>{

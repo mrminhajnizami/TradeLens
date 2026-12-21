@@ -60,6 +60,7 @@ export class Editor {
   readonly unsaved = signal(false);
   private baseline?:Entry;
   private revision='';
+  private draftToken?:string;
   readonly initializing = signal(true);
 
   constructor() {
@@ -75,6 +76,7 @@ export class Editor {
       if (key===this.loaded) return;
       if(this.unsaved() && !this.draft() && this.loaded) this.persistDraft(this.loaded,this.values());
       this.loaded = key;
+      this.draftToken=undefined;
       this.unsaved.set(false);
       this.initializing.set(true);
       clearTimeout(this.timer);
@@ -142,6 +144,7 @@ export class Editor {
       clearTimeout(this.timer);
       this.unsaved.set(true);
       this.draft.set(false);
+      this.draftToken=this.store.bufferDraft(this.loaded,{values,revision:this.revision});
       this.timer=setTimeout(()=>this.persistDraft(this.loaded,this.values()),450);
     });
   }
@@ -154,9 +157,14 @@ export class Editor {
       (this.id()==='new'&&this.route.snapshot.queryParamMap.get('sheet')?':'+this.route.snapshot.queryParamMap.get('sheet'):'');
   }
   private persistDraft(key:string,values:Values) {
-    void this.store.saveDraft(key,{values,revision:this.revision}).then(()=>{
+    if(!this.draftToken)return;
+    void this.store.flushDraft(key,this.draftToken).then(()=>{
       if(key===this.loaded && values===this.values() && this.unsaved()) this.draft.set(true);
     }).catch(error=>this.store.notify(error,true));
+  }
+  @HostListener('window:pagehide')
+  flushOnExit() {
+    if(this.loaded&&this.unsaved()&&!this.draft())this.persistDraft(this.loaded,this.values());
   }
   @HostListener('window:beforeunload',['$event'])
   beforeUnload(event:BeforeUnloadEvent) {

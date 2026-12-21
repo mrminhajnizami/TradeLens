@@ -17,6 +17,10 @@ export const productCriteria:SheetColumn[]=[
 ];
 
 export const productCostColumns:SheetColumn[]=[
+  {key:'shipping',label:'Supplier shipping',kind:'currency',hidden:true},
+  {key:'shippingRevenue',label:'Customer shipping revenue',kind:'currency',hidden:true},
+  {key:'fulfillmentCost',label:'Fulfillment cost',kind:'currency',hidden:true},
+  {key:'landed',label:'Total landed cost',kind:'output',format:'currency',hidden:true},
   {key:'returnLossPerUnit',label:'Net loss per return',kind:'currency',hidden:true},
   {key:'returns',label:'Manual return allowance per sale',kind:'currency',hidden:true},
   {key:'packaging',label:'Packaging cost per sale',kind:'currency',hidden:true},
@@ -26,4 +30,16 @@ export const productCostColumns:SheetColumn[]=[
   {key:'taxRate',label:'Tax reserve (%)',kind:'percentage',hidden:true},
   {key:'otherCost',label:'Other cost per sale',kind:'currency',hidden:true},
   {key:'targetMargin',label:'Target profit margin (%)',kind:'percentage',hidden:true},
+];
+
+
+export const marketValidationColumns:SheetColumn[]=[
+  {key:'competitorDeliveredPrice',label:'Comparable competitor delivered price',kind:'currency',hidden:true},
+  {key:'exactSkuMatch',label:'Exact SKU match confirmed',kind:'checkbox',hidden:true},
+  {key:'quotationConfirmed',label:'Supplier quotation confirmed',kind:'checkbox',hidden:true},
+  {key:'downsideDeliveredPrice',label:'Downside delivered price',kind:'currency',hidden:true},
+  {key:'maxSourceCost',label:'Maximum acceptable source cost',kind:'output',format:'currency',hidden:true},
+  {key:'baseProfitMargin',label:'Base profit margin (%)',kind:'output',format:'percent',hidden:true},
+  {key:'downsideProfitMargin',label:'Downside profit margin (%)',kind:'output',format:'percent',hidden:true},
+  {key:'approvalReasons',label:'Decision reasons',kind:'output',format:'text',hidden:true},
 ];

@@ -85,7 +85,7 @@
     <div class="card-heading table-heading">
       <h2><lucide-icon name="layers" size="22"></lucide-icon> Recent Products</h2>
       <div class="table-controls">
-        <select class="control compact" aria-label="Filter by market" [ngModel]="market()" (ngModelChange)="market.set($event);page.set(0)"><option value="">All Markets</option>@for (item of markets;track item) {<option>{{item}}</option>}</select>
+        <select class="control compact" aria-label="Filter by market" [ngModel]="market()" (ngModelChange)="market.set($event);page.set(0)"><option value="">All Markets</option>@for (item of productMarkets();track item) {<option>{{item}}</option>}</select>
         <select class="control compact" aria-label="Filter by status" [ngModel]="status()" (ngModelChange)="status.set($event);page.set(0)"><option value="">All Statuses</option>@for (item of statuses;track item) {<option>{{item}}</option>}</select>
         <label class="search-control"><lucide-icon name="search" size="17"></lucide-icon><input class="control compact" type="search" aria-label="Search recent products" placeholder="Search products..." [ngModel]="search()" (ngModelChange)="search.set($event);page.set(0)"></label>
       </div>
@@ -102,7 +102,7 @@
         </tr></thead>
         <tbody>
           @for (row of visible();track row.id) {
-            @let values = row.values; @let quote = net(row); @let current = display(values['status'],'Draft'); @let decision = decisions().get(row.id);
+            @let values = row.values; @let quote = net(row); @let current = statusFor(row); @let decision = decisions().get(row.id);
             <tr>
               <th scope="row"><a class="product-link" [routerLink]="['/products',row.id]">
                 @if (values['image']) {<img class="thumbnail" [src]="productImage(values['image'])" alt="" width="42" height="34" loading="lazy">}

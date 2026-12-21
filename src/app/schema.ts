@@ -1,7 +1,7 @@
 import { orderStates, pakistanTemplate, sheetModules } from './sheet-modules';
 import type { SheetColumn } from './sheet-config';
 import { currencies, markets, platforms, statuses } from './model';
-import { productCriteria } from './product-selection';
+import { productCriteria, marketValidationColumns } from './product-selection';
 export interface Field {key:string; label:string; kind?:'number'|'integer'|'date'|'url'|'text'|'long'|'check'; options?:readonly string[]; relation?:string; max?:number; min?:number;}
 export interface Section {title:string; fields:Field[];}
 export interface Schema {title:string; singular:string; description:string; columns:string[]; sections:Section[];}
@@ -37,7 +37,7 @@ export const financialFields = [
   n('marketplaceAmount','Marketplace total fee override per unit'),p('internationalRate','International fee (%)'),p('taxRate','Tax rate (%)'),
   n('platformCost','Platform-related costs per unit'),n('acquisitionCost','Meta Ads / acquisition cost override per unit'),
   n('codFee','Cash on delivery charge'),n('rtoCost','Return-to-origin allowance'),
-  n('inboundDuty','Customs duty per unit'),n('inboundClearance','Clearance cost per unit'),n('courierCost','Outbound courier charge'),
+  n('inboundDuty','Customs duty per unit'),n('inboundClearance','Clearance cost per unit'),n('courierCost','Outbound courier charge'),n('fulfillmentCost','Fulfillment cost'),
   n('handlingCost','Handling cost per unit'),i('purchaseQuantity','Purchasing quantity'),
   select('investmentBasis','ROI investment basis',['All fixed costs','Landed cost','Total cost']),
 ];
@@ -56,6 +56,7 @@ export const researchSections = [
     p('supplierRating','Supplier reliability (0–100)'),p('supplierFeedback','Supplier feedback (%)'),i('supplierSales','Supplier sales'),
     i('handling','Handling days'),f('availability','Stock availability'),p('priceStability','Price stability (0–100)'),
     f('agreement','Agreement status'),long('returnPolicy','Return policy'),f('sample','Sample verification'),f('quality','Product quality')),
+  section('Market validation',...marketValidationColumns.filter(column=>column.kind!=='output').map(fieldFromColumn)),
   section('Product selection criteria',...productCriteria.map(fieldFromColumn)),
   section('Financial research', ...financialFields.filter(field => !['price','cost','shipping','marketRate','quantity','damageAllowance','expectedReturnRate'].includes(field.key)),
     f('costingReviewed','I reviewed all applicable costs','check')),

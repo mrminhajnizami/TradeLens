@@ -1,3 +1,4 @@
+import { approvedEvidence } from './reliability-fixtures';
 import { expect, test, type Page } from '@playwright/test';
 
 async function seed(page:Page, records: Array<{collection:string;id:string;values:Record<string,string|number|boolean>}>) {
@@ -18,7 +19,7 @@ async function seed(page:Page, records: Array<{collection:string;id:string;value
 }
 
 const product={name:'Travel pouch',platform:'eBay',market:'USA',currency:'USD',price:40,cost:12,shipping:3,marketRate:10,status:'Draft'};
-const detailed={...product,shipping:0,costingReviewed:true,sales:120,activeListings:40,delivery:5,supplierRating:100,
+const detailed={...product,...approvedEvidence,shipping:0,costingReviewed:true,sales:120,activeListings:40,delivery:5,supplierRating:100,
   productWeightG:200,productLengthCm:20,productWidthCm:12,productHeightCm:4,fragilityRisk:'Low',
   expectedReturnRate:2,returnLossPerUnit:5,damageAllowance:0,supplierStockStability:'Stable',
   videoAdPotential:'High',productComplexity:'Low',variationCount:2,seasonalDependency:'Low',productComplianceRisk:'Low',
@@ -45,7 +46,7 @@ test('dashboard counts drafts as hunted, scales activity, and distinguishes zero
   await expect(page.getByRole('heading',{name:'Products Hunted'}).locator('..')).toContainText('3');
   await expect(page.getByText(/1 undergoing research · 1 fully researched/)).toBeVisible();
   const draft=page.getByRole('row',{name:/Travel pouch/});
-  await expect(draft).toContainText('25 / 100 · Provisional');
+  await expect(draft).toContainText('Not evaluated');
   await expect(draft).toContainText('Preliminary');
   await expect(draft.getByRole('cell',{name:'—',exact:true})).toBeVisible();
   await expect(page.getByRole('row',{name:/Zero sales/}).getByRole('cell',{name:'0',exact:true})).toBeVisible();

@@ -6,70 +6,113 @@ export function monthlySales(values: Values) {
   return number(values['sales']) ?? number(values['last30']);
 }
 
+const costGroups:readonly [string,...string[]][]=[
+  ['Supplier shipping','shipping'],
+  ['Customer shipping revenue','shippingRevenue'],
+  ['Outbound fulfillment or courier cost','fulfillmentCost','courierCost'],
+  ['Marketplace fees','marketplaceAmount','marketRate'],
+  ['Advertising costs','acquisitionCost','adRate','adCost'],
+  ['Packaging costs','packaging'],
+  ['Taxes','tax','taxRate'],
+  ['Damage allowance','damageAllowance'],
+];
+
+function missingCosts(values:Values,estimate:ReturnType<typeof profit>) {
+  const missing=costGroups.filter(([, ...keys])=>!keys.some(key=>number(values[key])!==null)).map(([label])=>label);
+  if(!estimate)missing.unshift('Valid selling price and source cost');
+  if(!values['currency'])missing.push('Currency');
+  if(estimate?.returnAllowance==null)missing.push('Return allowance or return rate and loss');
+  if(values['costingReviewed']!==true)missing.push('Confirmation that all applicable costs were reviewed');
+  return missing;
+}
+
 export function costsReviewed(values:Values, estimate:ReturnType<typeof profit>) {
-  return estimate!==null&&values['costingReviewed']===true&&!!values['currency']&&number(values['shipping'])!==null&&
-    (number(values['expectedReturnRate'])===null||estimate.returnAllowance!==null)&&
-    (number(values['marketplaceAmount'])!==null||number(values['marketRate'])!==null);
+  return missingCosts(values,estimate).length===0;
+}
+
+export function marketValidation(values:Values,targetMargin=defaultTargetMargin) {
+  const shipping=number(values['shippingRevenue']);
+  const planned=number(values['price']);
+  const comparable=number(values['competitorDeliveredPrice']);
+  const matched=values['exactSkuMatch']===true;
+  const baseDelivered=shipping!==null&&planned!==null&&comparable!==null&&comparable>0&&matched
+    ?Decimal.min(new Decimal(planned).plus(shipping),comparable):null;
+  const downside=number(values['downsideDeliveredPrice']);
+  const at=(delivered:Decimal)=>shipping===null||delivered.lt(shipping)?null:
+    profit({...values,price:delivered.minus(shipping).toNumber()},targetMargin);
+  const base=baseDelivered?at(baseDelivered):null;
+  const downsideEstimate=baseDelivered&&downside!==null&&downside>0&&baseDelivered.gte(downside)?at(new Decimal(downside)):null;
+  return {base,downside:downsideEstimate,baseDelivered:baseDelivered?.toNumber()??null};
+}
+
+function evidenceLink(value:Values[string]|undefined) {
+  try {return ['http:','https:'].includes(new URL(String(value)).protocol);} catch {return false;}
 }
 
 export function researchAssessment(values: Values, settings: Values={}, targetMargin=defaultTargetMargin, linkedRisk=false) {
   const estimate=profit(values,targetMargin);
-  const quality=score(values,settings,targetMargin,estimate);
+  const missingCostFields=missingCosts(values,estimate);
+  const costingComplete=missingCostFields.length===0;
+  const market=marketValidation(values,targetMargin);
+  const quality=score(values,settings,targetMargin,costingComplete?market.base:null);
   const sales=monthlySales(values);
-  const evidenceRecorded=!!(values['source']||values['evidence'])&&!!(values['date']||values['verified'])&&!!values['evidenceType'];
+  const evidenceRecorded=(evidenceLink(values['source'])||evidenceLink(values['evidence']))&&
+    [values['date'],values['verified']].some(date=>typeof date==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(date)&&date<=dateOnly()&&Number.isFinite(Date.parse(date)))&&
+    ['Verified','Estimated','Mixed'].includes(String(values['evidenceType']));
   const datesOrdered=!(values['periodStart']&&values['periodEnd']&&String(values['periodStart'])>String(values['periodEnd']));
   const listings=number(values['activeListings']);
   const demandRatio=sales!==null&&listings!==null&&listings>0?sales/listings:null;
-  const costingComplete=costsReviewed(values,estimate);
-  const supplierValidated=values['supplierValidated']===true&&number(values['supplierRating'])!==null;
+  const supplierValidated=values['supplierValidated']===true&&number(values['supplierRating'])!==null&&values['quotationConfirmed']===true;
   const compliancePassed=values['compliance']==='Passed';
   const riskKnown=['Low','Medium','High','Critical'].includes(String(values['risk']));
   const riskBlocked=linkedRisk||quality.blocked;
   const complianceRiskRecorded=['Low','Medium','High','Critical'].includes(String(values['productComplianceRisk']));
-  const damage=number(values['damageAllowance']);
-  const damageRecorded=damage!==null&&damage>=0;
+  const comparable=(number(values['competitorDeliveredPrice'])??0)>0;
   const missingFactors=quality.breakdown.filter(factor=>factor.points===null);
   const missing:string[]=missingFactors.map(factor=>factor.label);
-  if(!costingComplete)missing.push('Reviewed costs, currency, shipping, marketplace fees and applicable return costs');
-  if(!supplierValidated)missing.push('Supplier validation');
+  if(!costingComplete)missing.push(...missingCostFields);
+  if(!supplierValidated)missing.push('Supplier validation and confirmed quotation');
   if(!compliancePassed)missing.push('Passed compliance review');
   if(!riskKnown)missing.push('Risk assessment');
   if(!complianceRiskRecorded)missing.push('Product compliance risk');
-  if(!damageRecorded)missing.push('Estimated damage allowance');
-  if(!evidenceRecorded)missing.push('Dated source and evidence type');
+  if(!comparable)missing.push('Comparable competitor delivered price');
+  if(values['exactSkuMatch']!==true)missing.push('Confirmed exact SKU match');
+  if(comparable&&values['exactSkuMatch']===true&&costingComplete&&!market.base)missing.push('Delivered market price that covers customer shipping revenue');
+  if(!market.downside)missing.push('Downside delivered price at or below the base delivered price');
+  if(!evidenceRecorded)missing.push('Dated demand evidence link and evidence type');
   if(!datesOrdered)missing.push('Observation period dates in order');
   if(sales===null&&!missing.includes('Demand'))missing.push('Monthly or last 30-day sales');
-  const gates=[costingComplete,supplierValidated,compliancePassed,riskKnown,complianceRiskRecorded,damageRecorded,evidenceRecorded&&datesOrdered&&sales!==null];
+  const gates=[costingComplete,supplierValidated,compliancePassed,riskKnown,complianceRiskRecorded,!!market.base,!!market.downside,evidenceRecorded&&datesOrdered&&sales!==null];
   const evidenceFraction=1-missingFactors.length/quality.breakdown.length;
   const completeness=Math.floor(50*(evidenceFraction+gates.filter(Boolean).length/gates.length));
   const complete=missing.length===0;
   const target=number(values['targetMargin'])??targetMargin;
-  const lowMargin=estimate!==null&&(estimate.unit<=0||estimate.margin===null||estimate.margin<target);
-  const profitable=estimate!==null&&estimate.unit>0&&estimate.margin!==null&&estimate.margin>=target;
+  const lowMargin=costingComplete&&market.base!==null&&(market.base.unit<=0||market.base.margin===null||market.base.margin<target);
+  const canApprove=complete&&!riskBlocked&&!lowMargin&&sales!==null&&sales>0;
+  const reasons=[...(riskBlocked?['Resolve the serious compliance or risk issue']:[]),
+    ...(lowMargin?['Margin at the comparable delivered price is below the target or has no positive profit']:[]),
+    ...(sales!==null&&sales<=0?['Positive observed demand']:[]),...missing];
 
   let verdict='Insufficient research', action='Enter the missing evidence before relying on this assessment.';
   if(values['status']==='Rejected'){
-    verdict='Rejected'; action='Review the saved decision if the evidence changes.';
+    verdict='Rejected'; action=String(values['decision']||'Review the saved decision if the evidence changes.');
   }else if(riskBlocked){
     verdict='Compliance or risk review required'; action='Resolve the flagged compliance or risk issue before approval.';
-  }else if(values['status']==='Approved'){
-    verdict='Approved'; action=complete?'Monitor costs and availability.':'This record is marked approved. Review the missing evidence below.';
+  }else if(canApprove){
+    verdict=values['status']==='Approved'?'Approved':'Ready for approval';
+    action=values['status']==='Approved'?'Monitor costs and availability.':'Review the recorded evidence and make the approval decision.';
   }else if(lowMargin){
-    verdict=costingComplete?'Low profitability':'Low estimated profitability';
-    action=costingComplete?'Review supplier quotes and the selling price before committing.':'Verify shipping, fees and other costs before relying on the estimate.';
-  }else if(!supplierValidated&&costingComplete&&quality.coverage>0&&sales!==null){
-    verdict='Supplier validation required'; action='Check supplier performance, fulfilment and authorization, then record the validation.';
+    verdict='Low profitability';
+    action='Review the supplier quote or the comparable delivered price before committing.';
+  }else if(!supplierValidated&&costingComplete&&sales!==null&&sales>0){
+    verdict='Supplier validation required'; action='Record the confirmed supplier quotation and validate the supplier.';
   }else if(!compliancePassed&&costingComplete&&supplierValidated&&sales!==null&&sales>0){
     verdict='Compliance review required'; action='Record the applicable marketplace and regulatory checks and their evidence.';
-  }else if(profitable&&complete&&sales!==null&&sales>0){
-    verdict='Ready for approval'; action='Review the recorded evidence and make the approval decision.';
-  }else if(profitable&&costingComplete&&sales!==null&&sales>0){
-    verdict='Promising product'; action='Complete the missing research before approval.';
   }else if(sales===0){
     action='Confirm the observation period and investigate the recorded zero sales before approval.';
   }
-  return {estimate,quality,sales,demandRatio,costingComplete,supplierValidated,complete,completeness,missing,verdict,action,lowMargin,approvalBlocked:riskBlocked,
-    confidence:values['confidence']||'Not recorded'};
+  return {estimate,market,quality,sales,demandRatio,costingComplete,supplierValidated,complete,completeness,missing,verdict,action,lowMargin,
+    approvalBlocked:riskBlocked,canApprove,reasons,confidence:values['confidence']||'Not recorded'};
 }
 
 export function qualityLabel(quality: ReturnType<typeof score>, evidenceComplete=true) {

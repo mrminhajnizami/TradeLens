@@ -7,7 +7,7 @@ import { competitorAssessment, costsReviewed, storeAgeMonths } from './decision'
 import { profit } from './finance';
 import { download, toCsv } from './files';
 import { classifyFee, columnValue, emptyCell, exportHuntingFile, normalizeHeader, readHuntingWorkbook, suggestColumn, workbookProductName, worksheetMarket, type IncomingTab } from './hunting-workbook';
-import { currencyIn, customKinds, defaultHuntingSheet, examplePreset, makeSheet, matchingOption, membershipKey, normalizedOption, parseSheetValue, sheetMembership as membership, sheetTemplate, sheetTemplates, templateColumns, withProductHuntingColumns,
+import { currencyIn, customKinds, defaultHuntingSheet, examplePreset, hasSavedSheet, makeSheet, matchingOption, membershipKey, normalizedOption, parseSheetValue, savedSheetColumns, sheetMembership as membership, sheetTemplate, sheetTemplates, templateColumns, withProductHuntingColumns,
   type HuntingConfig, type SheetColumn, type SheetKind, type SheetPreset } from './sheet-config';
 import { UrlInput } from './url-input';
 import { Workspace } from './workspace';
@@ -122,7 +122,7 @@ export class HuntingSheet {
       const serialized=JSON.stringify(rows);
       if(serialized===this.draftBaseline)return;
       this.draftBaseline=serialized;
-      this.draftWrite=this.draftWrite.then(()=>this.store.saveSheetDrafts('tradelens-sheet-drafts:'+scope,rows))
+      this.draftWrite=this.store.saveSheetDrafts('tradelens-sheet-drafts:'+scope,rows)
         .then(()=>this.draftError.set('')).catch(error=>{this.draftError.set(errorText(error));this.store.notify(error,true);});
     });
     effect(()=>{
@@ -136,7 +136,7 @@ export class HuntingSheet {
   readonly page=signal(1);
   readonly saving=signal(false);
   readonly spreadsheetBusy=signal(false);
-  readonly panel=signal<'sheets'|'columns'|'defaults'|'filters'|'bulk'|'export'|''>('');
+  readonly panel=signal<'sheets'|'columns'|'defaults'|'filters'|'bulk'|'export'|'delete'|'orphans'|''>('');
   readonly selected=signal<string[]>([]);
   readonly editing=signal<HuntingConfig|null>(null);
   readonly templateChoice=signal('ebay');
@@ -223,10 +223,16 @@ export class HuntingSheet {
     return this.module()?{huntingModuleActive:{...current.huntingModuleActive,[this.moduleId()]:id}}:{huntingActive:id};
   }
   readonly collection=computed(()=>sheetTemplate(this.sheet().template).collection);
+  @HostListener('window:pagehide')
+  flushDraftOnExit() {
+    if(this.offlineDraftsReady()===this.scope()&&JSON.stringify(this.changes())!==this.draftBaseline)
+      void this.store.saveSheetDrafts('tradelens-sheet-drafts:'+this.scope(),this.changes()).catch(()=>{});
+  }
   readonly allColumns=computed(()=>{
     const sheet=this.sheet();
-    const layout=sheet.template==='pakistan'?[...sheet.columns,...templateColumns(sheet.template).filter(column=>!sheet.columns.some(existing=>existing.key===column.key||
-      existing.label.toLowerCase()===column.label.toLowerCase()))]:sheet.columns;
+    const configured=savedSheetColumns(sheet);
+    const layout=sheet.template==='pakistan'?[...configured,...templateColumns(sheet.template).filter(column=>!configured.some(existing=>existing.key===column.key||
+      existing.label.toLowerCase()===column.label.toLowerCase()))]:configured;
     const columns=this.collection()==='products'?withProductHuntingColumns(layout):layout;
     const imported=[...this.stagedColumns().values(),...this.retainedImportColumns()].filter(column=>!columns.some(item=>item.key===column.key));
     if(this.collection()==='products'){
@@ -246,7 +252,7 @@ export class HuntingSheet {
   ]);
   readonly defaultColumn=computed(()=>this.editableColumns().find(column=>column.key===this.defaultKey()));
   readonly editableColumns=computed(()=>fieldsForImport(this.allColumns()));
-  readonly filterColumns=computed(()=>this.allColumns().filter(column=>column.kind!=='output'||['productScore','completeness'].includes(column.key)));
+  readonly filterColumns=computed(()=>this.allColumns().filter(column=>column.kind!=='output'||['productScore','completeness','maxSourceCost','baseProfitMargin','downsideProfitMargin','landed'].includes(column.key)));
   readonly scope=computed(()=>JSON.stringify([this.store.mode(),this.store.demo(),this.store.identity(),this.sheet().id]));
   readonly draftItems=signal<SheetDraft[]>([]);
   readonly changes=computed(()=>this.draftItems().filter(row=>row.scope===this.scope()));
@@ -256,7 +262,8 @@ export class HuntingSheet {
   readonly previousDrafts=signal<SheetDraft[]|null>(null);
   readonly source=computed(()=>{
     const id=this.sheet().id;
-    return this.store.sheetEntries(this.collection()).filter(row=>membership(row)===id&&row.values['status']!=='Archived');
+    return this.store.sheetEntries(this.collection()).filter(row=>membership(row)===id&&row.values['status']!=='Archived'&&
+      (this.sheet().template!=='approved'||this.store.effectiveStatus(row)==='Approved'));
   });
   readonly filtered=computed(()=>{
     const query=this.query().trim().toLowerCase(), {filter,filters,sort}=this.sheet(), columns=this.allColumns();
@@ -285,7 +292,9 @@ export class HuntingSheet {
       const assessment=this.store.assessResearch(row.values,row.id);
       return key==='productScore'?assessment.quality.value:assessment.completeness;
     }
-    return row.values[key];
+    if(key==='status')return this.store.effectiveStatus(row);
+    const column=this.allColumns().find(item=>item.key===key);
+    return column?.kind==='output'?this.metric(column,row.values,this.sheetProfit(row.values),this.domainMetrics(row.values,row.id),row.id):row.values[key];
   }
   readonly exportCount=computed(()=>this.filtered().length);
   readonly pages=computed(()=>Math.max(1,Math.ceil((this.activeImport()?this.importPreview().grid.length:this.filtered().length)/25)));
@@ -550,8 +559,16 @@ export class HuntingSheet {
           values['name']='Unidentified item · '+tab.name+' · row '+line;
           values['status']='Draft';
         }
-        if(template.collection==='products'&&values['status']==='Approved'&&this.store.assessResearch(values).approvalBlocked)
-          throw new Error('Resolve the serious product risk or failed compliance review before approving.');
+        if(template.collection==='products'&&values['status']==='Approved'&&!partial){
+          const assessment=this.store.assessResearch(values);
+          if(assessment.approvalBlocked)throw new Error('Resolve the serious product risk or failed compliance review before approving.');
+          if(!assessment.canApprove){
+            const status=columns.find(column=>column.key==='status');
+            if(status)preserve(status,'value','Approved',values,explicit);
+            values['status']='On hold';
+            warnings.push('Row '+line+' · Approval on hold. The workbook status was retained. '+assessment.reasons.join('. ')+'.');
+          }
+        }
         if(template.collection==='products'&&explicit.has('status')&&values['status']==='Archived')
           warnings.push('Row '+line+' · Archived products can be found in the Product Database with the Archived status filter.');
         if(!partial)this.validate(values,columns);
@@ -632,10 +649,12 @@ export class HuntingSheet {
   }
   async persistSheet(sheet:HuntingConfig,activate=false){
     try {
-      await this.store.settings(current=>({
-        huntingSheets:[...current.huntingSheets.filter(item=>item.id!==sheet.id),sheet],
-        ...(activate?this.activeChange(current,sheet.id):{}),
-      }));
+      await this.store.settings(current=>{
+        if(!hasSavedSheet(sheetTemplate(sheet.template).collection,sheet.id,current.huntingSheets))
+          throw new Error('This sheet was removed. Choose an existing sheet.');
+        return {huntingSheets:[...current.huntingSheets.filter(item=>item.id!==sheet.id),sheet],
+          ...(activate?this.activeChange(current,sheet.id):{})};
+      });
     } catch(error){this.store.notify(error,true);throw error;}
   }
   async selectSheet(id:string) {
@@ -669,6 +688,7 @@ export class HuntingSheet {
       delete values[key];
     }
     if(copy){
+      if(row.values['status']==='Approved'&&this.store.effectiveStatus(row)!=='Approved')values['status']='On hold';
       if(effectCollections.includes(row.collection))values['sheetSnapshot']=true;
       if(row.collection==='courier-records')delete values['attachment'];
     }
@@ -683,19 +703,43 @@ export class HuntingSheet {
       this.store.notify(rows.length+(copy?' copied to ':' moved to ')+target.name+'.');
     }
   }
-  async deleteSheet() {
+  readonly deletionRecords=computed(()=>this.store.sheetEntries(this.collection()).filter(row=>membership(row)===this.sheet().id));
+  readonly orphanGroups=computed(()=>this.store.orphanGroups(this.collection()));
+  private readonly orphanSelection=signal('');
+  readonly selectedOrphan=computed(()=>this.orphanGroups().find(group=>group.id===this.orphanSelection())??this.orphanGroups()[0]);
+  chooseOrphan(id:string) {this.orphanSelection.set(id);}
+  canRemoveRecords() {return !['orders','returns','movements'].includes(this.collection());}
+  async deleteSheet(preserve:boolean) {
     if(!this.canDeleteSheet())return;
-    const sheet=this.sheet();
-    const baseId=this.baseSheet().id;
-    const recordLocation=this.collection()==='products'?'the Product Database':'All records';
-    if(!confirm('Delete “'+sheet.name+'”? The sheet layout and settings will be removed. Its records will still be available in '+recordLocation+'.'))return;
-    if(await this.updateSheets(current=>({
-      huntingSheets:current.huntingSheets.filter(item=>item.id!==sheet.id),...this.activeChange(current,baseId),
-    }))){
+    const sheet=this.sheet(), records=this.deletionRecords(), baseId=this.baseSheet().id;
+    const location=this.collection()==='products'?'the Product Database':'All records';
+    if(!preserve&&records.length&&(!this.canRemoveRecords()||
+      !confirm('Permanently delete “'+sheet.name+'” and its '+records.length+' records? Export a backup first if you may need them.')))return;
+    if((preserve||!records.length)&&!confirm('Delete “'+sheet.name+'”? Its records will be kept in '+location+'.'))return;
+    this.saving.set(true);
+    try {
+      if((await this.store.sheetDrafts('tradelens-sheet-drafts:'+this.scope())).length)
+        throw new Error('This sheet has drafts on this device. Save or discard those drafts before deleting the sheet.');
+      await this.store.removeSheetRecords({collection:this.collection(),id:sheet.id,records,orphaned:false,preserve},current=>({
+        huntingSheets:current.huntingSheets.filter(item=>item.id!==sheet.id),...this.activeChange(current,baseId),
+      }));
       if(this.linkedSheet())this.linkedSheet.set(baseId);
       this.resetSheetView();
-      this.store.notify('Sheet deleted. Its records are still available in '+recordLocation+'.');
-    }
+      this.store.notify(preserve?'Sheet deleted. Its records are still available in '+location+'.':'Sheet and '+records.length+' records deleted.');
+    } catch(error) {this.store.notify(error,true);}
+    finally {this.saving.set(false);}
+  }
+  async cleanOrphan(preserve:boolean) {
+    const group=this.selectedOrphan();
+    if(!group||this.saving()||this.changes().length||this.store.mode()==='cloud'&&!this.store.online())return;
+    if(!preserve&&(!this.canRemoveRecords()||!confirm('Permanently delete these '+group.records.length+' orphaned records? Export a backup first if you may need them.')))return;
+    this.saving.set(true);
+    try {
+      await this.store.removeSheetRecords({collection:this.collection(),id:group.id,records:group.records,orphaned:true,preserve});
+      this.store.notify(preserve?'Orphaned records retained in the workspace.':group.records.length+' orphaned records deleted.');
+      if(!this.orphanGroups().length)this.panel.set('');
+    } catch(error) {this.store.notify(error,true);}
+    finally {this.saving.set(false);}
   }
   private async updateSheets(settings:Parameters<Workspace['settings']>[0]|undefined,rows:Entry[]=[],remove:Entry[]=[]){
     if(this.saving())return false;
@@ -765,7 +809,7 @@ export class HuntingSheet {
     const columns=restore?[...original,...edited.columns.filter(column=>column.key.startsWith('custom_')).map(column=>({...column,hidden:true}))]:edited.columns;
     const labels=columns.map(column=>normalizeHeader(column.label));
     if(labels.some(label=>!label)||new Set(labels).size!==labels.length){this.store.notify('Use a distinct, non-empty label for each column.',true);return;}
-    try {await this.persistSheet({...edited,columns});this.panel.set('');}catch{}
+    try {await this.persistSheet({...edited,columns,...(edited.template==='ebay'?{shippingLayoutReviewed:true}:{})});this.panel.set('');}catch{}
   }
   chooseDefault(key:string) {
     this.defaultKey.set(key);
@@ -818,9 +862,11 @@ export class HuntingSheet {
           (!hasValue(previous)||row.values[key]===previous)||!hasValue(previous)&&!hasValue(row.values[key]))));
       if(targets.length&&mode!=='matching'&&!confirm('Apply this default to '+targets.length+' saved records?'))return;
       const rows=targets.map(entry=>({...entry,values:{...entry.values,[key]:value,[marker]:JSON.stringify(value)}}));
-      if(await this.updateSheets(current=>({
-        huntingSheets:[...current.huntingSheets.filter(item=>item.id!==sheet.id),{...sheet,defaults:{...sheet.defaults,[key]:value}}],
-      }),rows)){
+      if(await this.updateSheets(current=>{
+        if(!hasSavedSheet(sheetTemplate(sheet.template).collection,sheet.id,current.huntingSheets))
+          throw new Error('This sheet was removed. Choose an existing sheet.');
+        return {huntingSheets:[...current.huntingSheets.filter(item=>item.id!==sheet.id),{...sheet,defaults:{...sheet.defaults,[key]:value}}]};
+      },rows)){
         const ids=new Set(rows.map(row=>row.id));
         this.draftItems.update(drafts=>drafts.map(draft=>{
           if(draft.scope!==this.scope())return draft;
@@ -1406,7 +1452,7 @@ export class HuntingSheet {
       const rows=result.plan.rows.map(row=>existingIds.has(row.id)?row:
         {...row,values:{...row.values,sheetImportPosition:++position}});
       if(rows.length)await this.store.updateHuntingSheet(settings,rows,mode==='replace'?existing:[],
-        {collection:this.collection(),sheet:active.id,existing,layout:active});
+        {collection:this.collection(),sheet:active.id,existing,layout:active,creating:staged});
       const {added,updated,skipped}=result.plan;
       this.store.notify((added?added+' imported, ':updated?'':'No records added. ')+(updated?updated+' updated, ':'')+
         skipped+' duplicates skipped.'+(errors?' '+errors+' invalid rows skipped.':''));
@@ -1434,8 +1480,11 @@ export class HuntingSheet {
     if(!row.previous||!confirm(status==='Researching'?'Return this product to research?':status+' is a recorded business decision. Continue?'))return;
     const original=this.store.entries('products').find(item=>item.id===(row.values['originProduct']??row.id));
     if(!original)return;
-    if(status==='Approved'&&this.store.assessResearch(original.values,original.id).verdict==='Compliance or risk review required'){
-      this.store.notify('Resolve the linked risk or failed compliance before approving.',true);return;
+    if(status==='Approved'){
+      const assessment=this.store.assessResearch(original.values,original.id);
+      if(!assessment.canApprove){
+        this.store.notify('Approval on hold. '+assessment.reasons.join('. ')+'.',true);return;
+      }
     }
     const now=dateOnly();
     const originalValues={...original.values,status};
@@ -1492,9 +1541,12 @@ export class HuntingSheet {
       const invested=result&&quantity!==null?result.landedPerUnit*quantity:null;
       return {inventoryCapital:invested,landedBatch:invested,completeness:assessment.completeness,productScore:assessment.quality.value,
         estimatedReturnAllowance:result?.returnAllowance??null,
-        verdict:assessment.verdict,financialStatus:!result?'Enter price and cost':result.unit<=0?'Estimated loss or break-even':
-          result.margin===null||result.margin<(number(values['targetMargin'])??this.store.prefs().targetMargin)?'Below target margin':
-          costsReviewed(values,result)?'Meets target margin':'Meets target · preliminary'};
+        maxSourceCost:assessment.costingComplete?assessment.market.base?.maxCost??null:null,
+        baseProfitMargin:assessment.costingComplete?assessment.market.base?.margin??null:null,
+        downsideProfitMargin:assessment.costingComplete?assessment.market.downside?.margin??null:null,
+        approvalReasons:assessment.reasons.join(' · ')||assessment.action,
+        verdict:assessment.verdict,financialStatus:!result?'Enter price and cost':!assessment.costingComplete?'Costing incomplete':result.unit<=0?'Estimated loss or break-even':
+          assessment.lowMargin?'Below target at market price':assessment.market.base?'Meets target margin':'Market price unverified'};
     }
     return {};
   }
@@ -1502,7 +1554,9 @@ export class HuntingSheet {
     return ({
       marketplaceFee:'Fee base × marketplace fee rate + fixed marketplace fee, or the entered amount override.',
       advertisingTotal:'Fee base × advertising rate + fixed advertising, or the acquisition cost override.',
-      landed:'Source price plus supplier shipping and taxes.',
+      landed:'Source price plus supplier shipping, fixed tax, duty and inbound clearance.',
+      fulfillmentCost:'Enter the outbound fulfillment charge, or zero if none. This amount overrides the separate courier charge.',
+      maxSourceCost:'Largest source price that meets the target margin at the comparable delivered price.',
       totalCost:'All estimated fixed and percentage costs per unit.',
       estimatedReturnAllowance:'Manual allowance, or expected return rate × net loss per return. Enter damage allowance separately for losses not included in returns.',
       productScore:'Points earned from documented criteria. Research completeness shows how much evidence is available.',
@@ -1513,6 +1567,10 @@ export class HuntingSheet {
       targetPrice:'Listing price required to reach the target profit margin.',
       minimumProfitPrice:'Lowest price in increments of 0.01 with positive estimated profit.',
     } as Record<string,string>)[key]??'';
+  }
+  sheetCellValue(row:SheetDraft,column:SheetColumn) {
+    return column.key==='status'&&row.previous&&row.values['status']===row.previous.values['status']
+      ?this.store.effectiveStatus({...row.previous,values:row.values}):row.values[column.key]??'';
   }
   costingHint(column:SheetColumn,values:Values,result:ReturnType<typeof profit>) {
     const hint=this.metricHint(column.key);

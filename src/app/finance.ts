@@ -18,7 +18,7 @@ export function profit(values: Values, targetMargin=defaultTargetMargin) {
   const sourcing = decimal(values['cost']);
   const quantity = decimal(values['quantity']) ?? new Decimal(1);
   if (!price || !sourcing || price.isNegative() || sourcing.isNegative() || !quantity.isInteger() || quantity.lte(0)) return null;
-  const expenseKeys=['shippingRevenue','marketRate','paymentRate','adRate','shipping','fixedFee','paymentFixed','adCost','packaging','tax','conversion','returns','otherCost','targetMargin','marketplaceAmount','internationalRate','taxRate','platformCost','acquisitionCost','codFee','rtoCost','inboundDuty','inboundClearance','courierCost','handlingCost','damageAllowance','returnLossPerUnit','expectedReturnRate'];
+  const expenseKeys=['shippingRevenue','marketRate','paymentRate','adRate','shipping','fixedFee','paymentFixed','adCost','packaging','tax','conversion','returns','otherCost','targetMargin','marketplaceAmount','internationalRate','taxRate','platformCost','acquisitionCost','codFee','rtoCost','inboundDuty','inboundClearance','courierCost','fulfillmentCost','handlingCost','damageAllowance','returnLossPerUnit','expectedReturnRate'];
   const percentKeys=['marketRate','paymentRate','adRate','targetMargin','internationalRate','taxRate','expectedReturnRate'];
   const invalid=(key:string)=>{
     const raw=values[key];
@@ -43,8 +43,9 @@ export function profit(values: Values, targetMargin=defaultTargetMargin) {
   const returnAllowance=decimal(values['returns'])??(expectedReturnRate?.isZero()?new Decimal(0):
     expectedReturnRate&&returnLoss?expectedReturnRate.times(returnLoss).div(100):null);
   const damageAllowance=decimal(values['damageAllowance']);
-  const otherCosts=['shipping','paymentFixed','packaging','tax','conversion','otherCost','platformCost','codFee','rtoCost','inboundDuty','inboundClearance','courierCost','handlingCost']
-    .reduce((sum,field)=>sum.plus(get(field)),marketplaceFixed.plus(advertisingFixed).plus(returnAllowance??0).plus(damageAllowance??0));
+  const otherCosts=['shipping','paymentFixed','packaging','tax','conversion','otherCost','platformCost','codFee','rtoCost','inboundDuty','inboundClearance','handlingCost']
+    .reduce((sum,field)=>sum.plus(get(field)),marketplaceFixed.plus(advertisingFixed).plus(returnAllowance??0)
+      .plus(damageAllowance??0).plus(has('fulfillmentCost')?get('fulfillmentCost'):get('courierCost')));
   const fixedCosts=sourcing.plus(otherCosts);
   const revenue=price.plus(shippingRevenue).times(quantity);
   const feeBase=priceOnly?price:price.plus(shippingRevenue);

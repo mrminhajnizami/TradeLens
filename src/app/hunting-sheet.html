@@ -6,18 +6,18 @@
 </div>
 <section class="surface record-card hunting-sheet">
   <div class="card-heading record-toolbar">
-    <select class="control" aria-label="Current sheet" [ngModel]="sheet().id" (ngModelChange)="selectSheet($event)" [disabled]="!store.ready()||saving()||spreadsheetBusy()||!!activeImport()">
+    <select class="control" aria-label="Current sheet" [ngModel]="activeImport()?activeSheetId():sheet().id" (ngModelChange)="selectSheet($event)" [disabled]="!store.ready()||saving()||spreadsheetBusy()||!!activeImport()">
       @for(item of sheetList();track item.id){@if(!item.archived){<option [value]="item.id">{{item.name}}</option>}}
     </select>
     <label class="search-control"><lucide-icon name="search" size="17"></lucide-icon><input class="control" type="search" aria-label="Find products" placeholder="Find records…" [ngModel]="query()" (ngModelChange)="query.set($event);page.set(1)"></label>
-    <button class="button" type="button" (click)="add()" [disabled]="!store.ready()||offlineDraftsReady()!==scope()||saving()"><lucide-icon name="plus" size="17"></lucide-icon> Add row</button>
+    <button class="button" type="button" (click)="add()" [disabled]="!store.ready()||offlineDraftsReady()!==scope()||saving()||!!activeImport()"><lucide-icon name="plus" size="17"></lucide-icon> Add row</button>
     <button class="button primary" type="button" (click)="save(changes())" [disabled]="!changes().length||saving()">{{saving()?'Saving…':'Save changes'}}</button>
     <label class="button attach-button"><lucide-icon name="upload" size="16"></lucide-icon> Import
       <input class="sr-only" type="file" multiple aria-label="Import Excel" accept=".xlsx,.xls,.csv" (change)="loadWorkbook($event)" [disabled]="!store.ready()||spreadsheetBusy()||saving()||!!activeImport()">
     </label>
-    <button class="button" type="button" (click)="togglePanel('export')" [attr.aria-expanded]="panel()==='export'">Export</button>
-    <button class="button" type="button" (click)="togglePanel('sheets')" [attr.aria-expanded]="panel()==='sheets'">New sheet</button>
-    <details #tools class="menu-anchor">
+    <button class="button" type="button" (click)="togglePanel('export')" [attr.aria-expanded]="panel()==='export'" [disabled]="!!activeImport()">Export</button>
+    <button class="button" type="button" (click)="togglePanel('sheets')" [attr.aria-expanded]="panel()==='sheets'" [disabled]="!!activeImport()">New sheet</button>
+    <details #tools class="menu-anchor" [hidden]="!!activeImport()">
       <summary class="button">Sheet tools</summary>
       <div class="popover">
         <button class="menu-item" type="button" (click)="tools.open=false;togglePanel('columns')">Manage columns</button>
@@ -230,10 +230,41 @@
     @let preview=importPreview();
     <section class="subpanel hunting-settings" aria-labelledby="hunting-import-title">
       <h2 id="hunting-import-title">Excel import preview</h2>
-      @if(stagedSheet();as target){
-        <p>Import will create a new sheet named <strong>{{target.name}}</strong> in the Pakistan workbook format.</p>
-        <button class="button" type="button" (click)="importIntoCurrentSheet()">Import into the existing sheet instead</button>
-      }@else{<p>Import into <strong>{{sheet().name}}</strong></p>}
+      <div class="form-grid">
+        <label class="field">Import destination
+          <select class="control" aria-label="Import destination" [ngModel]="stagedSheet()?'new':'existing'" (ngModelChange)="setImportDestination($event)" [disabled]="!!fileIndex()||saving()||spreadsheetBusy()">
+            <option value="existing">Import into an existing sheet</option>
+            <option value="new">Create a new sheet</option>
+          </select>
+        </label>
+        @if(stagedSheet();as target){
+          <label class="field">New sheet name<input class="control" aria-label="New sheet name" [ngModel]="target.name" (ngModelChange)="changeNewSheet('name',$event)" [disabled]="!!fileIndex()"></label>
+          <label class="field">New sheet template
+            <select class="control" aria-label="New sheet template" [ngModel]="target.template" (ngModelChange)="changeImportTemplate($event)" [disabled]="!!fileIndex()">
+              @for(template of importTargetTemplates();track template.id){<option [value]="template.id">{{template.name}}</option>}
+            </select>
+          </label>
+          @if(collection()==='products'){
+            <label class="field">Marketplace<select class="control" aria-label="New sheet marketplace" [ngModel]="target.defaults['platform']??store.prefs().platform" (ngModelChange)="changeNewSheet('platform',$event)" [disabled]="!!fileIndex()">
+              @for(platform of targetPlatforms;track platform){<option>{{platform}}</option>}
+            </select></label>
+            <label class="field">Target country<select class="control" aria-label="New sheet target country" [ngModel]="target.defaults['market']??store.prefs().market" (ngModelChange)="changeNewSheet('market',$event)" [disabled]="!!fileIndex()">
+              @for(market of targetMarkets;track market){<option>{{market}}</option>}
+            </select></label>
+          }
+          <label class="field">Currency<select class="control" aria-label="New sheet currency" [ngModel]="target.defaults['currency']??store.prefs().currency" (ngModelChange)="changeNewSheet('currency',$event)" [disabled]="!!fileIndex()">
+            @for(currency of currencies;track currency){<option>{{currency}}</option>}
+          </select></label>
+        }@else{
+          <label class="field">Existing destination sheet
+            <select class="control" aria-label="Existing destination sheet" [ngModel]="sheet().id" (ngModelChange)="chooseImportSheet($event)" [disabled]="!!fileIndex()||saving()||spreadsheetBusy()">
+              @for(sheet of importTargetOptions();track sheet.id){<option [value]="sheet.id">{{sheet.name}}</option>}
+            </select>
+          </label>
+        }
+      </div>
+      <p>Destination · <strong>{{sheet().name.trim()||'Unnamed new sheet'}}</strong></p>
+      @if(newSheetNameConflict()){<p class="form-error">This sheet name is already in use. Enter a different name or choose the existing sheet.</p>}
       @if(importFiles().length>1){<p role="status">File {{fileIndex()+1}} of {{importFiles().length}}. The files are saved together after review.</p>}
       <div class="inline-actions">
         <strong>{{workbook.name}}</strong>
@@ -241,7 +272,7 @@
         <label>Header row <input class="control hunting-width" type="number" min="1" [max]="workbook.tabs[workbook.tab].rows.length" [ngModel]="workbook.header+1" (ngModelChange)="setHeader($event-1)"></label>
         <label><input type="checkbox" [(ngModel)]="applyImportDefaults"> Fill missing values from sheet defaults</label>
         <label>Currency for rows without one
-          <select class="control" aria-label="Import currency" [(ngModel)]="importCurrency"><option value="">Workspace default</option>
+          <select class="control" aria-label="Import currency" [(ngModel)]="importCurrency"><option value="">Sheet or workspace default</option>
             @for(currency of currencies;track currency){<option [value]="currency">{{currency}}</option>}
           </select>
         </label>
@@ -249,7 +280,7 @@
       <label><input type="checkbox" [(ngModel)]="temporaryNames"> Use temporary draft names for unidentified rows</label>
       @if(workbook.tabs.length>1&&importFiles().length===1){
         <details><summary>Import worksheets into separate sheets</summary>
-          <p>Choose the worksheets to import. A separate sheet is created for each selection, including any sheet with zero valid rows.</p>
+          <p>Choose the worksheets to import. Review each worksheet before creating its separate sheet.</p>
           <div class="inline-actions">
             <button class="button compact" (click)="selectWorkbookTabs()">Select all worksheets</button>
             <button class="button compact" (click)="batchTabs.set([])">Clear worksheet selection</button>
@@ -259,12 +290,14 @@
           }
           @for(item of batchPreview();track item.index){
             <details><summary>{{item.sheet.name}} · {{item.unique.length}} products · {{item.preview.errors.length}} errors</summary>
+              <label class="field">Name for {{workbook.tabs[item.index].name}}<input class="control" [attr.aria-label]="'Name for '+workbook.tabs[item.index].name" [ngModel]="batchNames()[item.index]??workbook.tabs[item.index].name" (ngModelChange)="nameBatchSheet(item.index,$event)"></label>
               <p>Detected currencies: {{previewCurrencies(item.preview.valid)}}</p>
               <p class="hunting-preview-value" [title]="batchColumns(item.mapping)">Mapped fields: {{batchColumns(item.mapping)}}</p>
               @if(item.preview.errors.length){<ul>@for(error of item.preview.errors.slice(0,10);track $index){<li>{{error.line?'Row '+error.line+' · ':''}}{{error.message}}</li>}</ul>}
             </details>
           }
-          <button class="button primary" (click)="importBatch()" [disabled]="!batchTabs().length||saving()||spreadsheetBusy()||!!changes().length">Import selected worksheets</button>
+          @if(batchNameConflict()){<p class="form-error">Enter a distinct name for each sheet. Use the existing-sheet option to import into a saved sheet.</p>}
+          <button class="button primary" (click)="importBatch()" [disabled]="!canImportBatch()||saving()||spreadsheetBusy()||!!changes().length">Import selected worksheets</button>
         </details>
       }
       <div class="inline-actions" aria-label="Detected mappings">
@@ -290,7 +323,12 @@
                 <option value="">Skip</option><option value="ambiguousFee">Marketplace fee (detect amount or rate)</option>
                 @for(column of editableColumns();track column.key){<option [value]="column.key">{{column.label}}{{column.required?' (required)':''}}</option>}
               </select>
-              @if(!workbook.mapping[index]){<button class="button compact" (click)="customFromImport(index)">Create text field</button>}
+              <label class="field">Custom field type
+                <select class="control" #fieldType [attr.aria-label]="'Custom field type for '+cell.value">
+                  @for(kind of customImportTypes;track kind){<option [value]="kind">{{kind==='number'?'Numeric':kind==='checkbox'?'Boolean':kind==='url'?'URL':(kind[0].toUpperCase()+kind.slice(1))}}</option>}
+                </select>
+              </label>
+              <button class="button compact" type="button" (click)="customFromImport(index,$any(fieldType.value))">Use custom field</button>
             </div>
           }}
         </div>
@@ -303,10 +341,29 @@
           </select>
         </div>
       </details>
+      @if(dropdownIssues().length){
+        <section aria-label="Bulk dropdown value mapping">
+          <h3>Bulk dropdown value mapping</h3>
+          <p>Choose how to handle each source value. The choice applies to every matching row in the import.</p>
+          <div class="form-grid">
+            @for(issue of dropdownIssues();track issue.key){
+              <label class="field"><span>{{issue.column.label}} · “{{issue.label}}” · {{issue.count}} {{issue.count===1?'row':'rows'}}</span>
+                <select class="control" [attr.aria-label]="'Map value '+issue.label+' for '+issue.column.label" [ngModel]="dropdownSelection(issue.key)" (ngModelChange)="setDropdownAction(issue.key,$event)">
+                  <option value="">Choose a resolution</option>
+                  @for(option of issue.column.options;track option){<option [value]="'value:'+option">Map to {{option}}</option>}
+                  @if(issue.defaultValue){<option value="default">Use default ({{issue.defaultValue}})</option>}
+                  @if(!issue.column.required){<option value="preserve">Preserve in original-value text field</option><option value="skip">Skip this optional value</option>}
+                </select>
+              </label>
+            }
+          </div>
+        </section>
+      }
       <p>{{preview.valid.length}} valid {{preview.valid.length===1?'row':'rows'}} · {{preview.errors.length}} with errors</p>
+      <p aria-label="Import validation totals">{{reviewedCounts().rows+preview.total}} total rows · {{reviewedCounts().valid+preview.valid.length}} valid · {{invalidImportRows()}} invalid · {{reviewedCounts().warnings+preview.warnings.length}} warnings</p>
       @if(preview.grid.length){<p>Review the uploaded values in the grid below.</p>}
       @if(preview.warnings.length){
-        <details open><summary>{{preview.warnings.length}} financial discrepancies</summary><ul>@for(warning of preview.warnings;track $index){<li>{{warning}}</li>}</ul></details>
+        <details open><summary>{{preview.warnings.length}} non-blocking warnings</summary><ul>@for(warning of preview.warnings.slice(0,10);track $index){<li>{{warning}}</li>}</ul></details>
       }
       @if(preview.errors.length){
         <ul class="form-error">@for(error of preview.errors.slice(0,10);track $index){<li>{{error.line?'Row '+error.line+' · ':''}}{{error.message}}
@@ -327,7 +384,7 @@
         <button class="button" type="button" (click)="downloadErrors()">Download error report</button>
       }
       <div class="inline-actions">
-        <select class="control" aria-label="Import mode" [ngModel]="importMode()" (ngModelChange)="setImportMode($event)">
+        <select class="control" aria-label="Import mode" [ngModel]="importMode()" (ngModelChange)="setImportMode($event)" [disabled]="!!stagedSheet()">
           <option value="append">Append records</option>
           <option value="merge">Merge records</option>
           <option value="replace" [disabled]="replaceProtected()">Replace records</option>
@@ -344,6 +401,9 @@
           </select>
         </label>
       </div>
+      @if(importMode()==='replace'){
+        <button class="button" type="button" (click)="backupBeforeReplace()" [disabled]="saving()||spreadsheetBusy()||store.demo()">Download workspace backup</button>
+      }
       @if(replaceProtected()){<p class="muted">Saved orders, returns, and stock movements are protected from bulk replacement.</p>}
       @if(changes().length){<p class="muted">Save or discard your row edits before importing.</p>}
       @if(importPlan();as outcome){
@@ -355,11 +415,12 @@
         @if(hasNextFile()){
           <button class="button primary" type="button" (click)="reviewNextFile()"
             [disabled]="!preview.valid.length||!!importPlan().error||spreadsheetBusy()||saving()||
-              (importMode()==='replace'&&!!importErrors())">Review next file</button>
+              (importMode()==='replace'&&!!importErrors())">{{preview.errors.length?'Review next file and skip invalid rows':'Review next file'}}</button>
         }@else{
           <button class="button primary" type="button" (click)="importWorkbook()" [disabled]="!(preview.valid.length||fileIndex())||!!importPlan().error||
             spreadsheetBusy()||saving()||!!changes().length||
-            (importMode()==='replace'&&(!!importErrors()||replaceProtected()||!importPlan().plan?.added))">{{importFiles().length>1?'Import files':preview.errors.length?'Import valid rows':'Import products'}}</button>
+            (!!stagedSheet()&&(!sheet().name.trim()||newSheetNameConflict()))||
+            (importMode()==='replace'&&(!!importErrors()||replaceProtected()||!importPlan().plan?.added))">{{importFiles().length>1?(importErrors()?'Import valid rows from files':'Import files'):preview.errors.length?'Import valid rows':'Import products'}}</button>
         }
         <button class="button" type="button" (click)="cancelImport()" [disabled]="spreadsheetBusy()">Cancel import</button>
       </div>

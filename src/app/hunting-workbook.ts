@@ -10,6 +10,8 @@ export const emptyCell:IncomingCell={value:null};
 export const normalizeHeader=(text:string)=>text.toLowerCase().replace(/[^a-z0-9]/g,'');
 const labels:Record<string,string[]>={
   name:['reference','name','product name','item name','item','title','product title','supplier name','competitor name'],
+  workbookProductId:['external product id','product identifier','product reference'],
+  status:['research status','product status','selection status'],
   courierName:['courier','courier company','carrier'], batch:['batch id','settlement batch','remittance batch','batch reference'],
   bankRef:['bank reference','bank transaction','transaction id'], receivedAmount:['settled amount','paid amount','remitted amount','received'],
   receivedOn:['settlement date','payment date','remitted on'],codAmount:['cod','cash on delivery','collection amount'],
@@ -87,7 +89,7 @@ export async function readHuntingWorkbook(file:File):Promise<IncomingTab[]> {
   }
   if(!/\.xlsx?$/i.test(file.name))throw new Error('Choose a CSV, XLS or XLSX file.');
   const {read,utils}=await import('xlsx');
-  const book=read(await file.arrayBuffer(),{cellNF:true,cellDates:true,cellHTML:false,sheetRows:5002});
+  const book=read(await file.arrayBuffer(),{cellNF:true,cellDates:true,cellHTML:false,sheetRows:5002,sheetStubs:true});
   const tabs:IncomingTab[]=[];
   let totalCells=0;
   for(const name of book.SheetNames){

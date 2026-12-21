@@ -2,12 +2,12 @@ import { Component, ElementRef, HostListener, computed, effect, inject, input, s
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, RouterLink } from '@angular/router';
 import { LucideAngularModule } from 'lucide-angular';
-import { number, amount, createEntry, dateOnly, currencies, currencyFor, enumValue, type Entry, type Value, type Values } from './model';
+import { number, amount, createEntry, dateOnly, currencies, currencyFor, markets, platforms, statuses, enumValue, type Entry, type Value, type Values } from './model';
 import { competitorAssessment, costsReviewed, storeAgeMonths } from './decision';
 import { profit } from './finance';
 import { download, toCsv } from './files';
 import { classifyFee, columnValue, emptyCell, exportHuntingFile, normalizeHeader, readHuntingWorkbook, suggestColumn, workbookProductName, worksheetMarket, type IncomingTab } from './hunting-workbook';
-import { currencyIn, customKinds, defaultHuntingSheet, examplePreset, makeSheet, membershipKey, parseSheetValue, sheetMembership as membership, sheetTemplate, sheetTemplates, templateColumns, withProductHuntingColumns,
+import { currencyIn, customKinds, defaultHuntingSheet, examplePreset, makeSheet, matchingOption, membershipKey, normalizedOption, parseSheetValue, sheetMembership as membership, sheetTemplate, sheetTemplates, templateColumns, withProductHuntingColumns,
   type HuntingConfig, type SheetColumn, type SheetKind, type SheetPreset } from './sheet-config';
 import { UrlInput } from './url-input';
 import { Workspace } from './workspace';
@@ -24,7 +24,10 @@ type FeeUnit=''|'amount'|'percent';
 interface ImportGridRow {line:number; values:Values; error?:string; fee?:Value;}
 interface ImportFile {name:string; tabs:IncomingTab[];}
 interface ImportState extends ImportFile {tab:number; header:number; mapping:string[]; scope:string;}
-interface ReviewedImport {candidates:ImportCandidate[]; columns:SheetColumn[]; errors:number;}
+interface ReviewedImport {candidates:ImportCandidate[]; columns:SheetColumn[]; errors:number; warnings:number; total:number;}
+interface DropdownIssue {key:string; column:SheetColumn; label:string; count:number; defaultValue?:string;}
+type DropdownAction={kind:'value';value:string}|{kind:'skip'|'default'|'preserve'};
+const importFieldTypes:SheetKind[]=['text','number','percentage','currency','date','checkbox','url'];
 const errorText=(error:unknown)=>error && typeof error==='object'&&'message' in error?String(error.message):String(error);
 const hasValue=(value:Value|undefined)=>value!==null&&value!==undefined&&value!=='';
 const defaultsKey=(sheet:string,key:string)=>'sheetDefault_'+sheet+'_'+key;
@@ -55,6 +58,24 @@ export class HuntingSheet {
   readonly stagedColumns=computed(()=>new Map(this.reviewedImports().flatMap(file=>file.columns.map(column=>[column.key,column] as const))));
   readonly hasNextFile=computed(()=>this.fileIndex()+1<this.importFiles().length);
   readonly retainedImportColumns=signal<SheetColumn[]>([]);
+  readonly importDestinationId=signal('');
+  readonly importOriginId=signal('');
+  readonly newSheetDraft=signal<HuntingConfig|null>(null);
+  readonly dropdownActions=signal<Record<string,DropdownAction>>({});
+  readonly customImportTypes=importFieldTypes;
+  readonly targetMarkets=markets;
+  readonly targetPlatforms=platforms;
+  readonly importTargetOptions=computed(()=>this.sheetList().filter(sheet=>!sheet.archived&&
+    sheetTemplate(sheet.template).collection===this.destinationCollection()));
+  readonly importTargetTemplates=computed(()=>this.templates().filter(template=>template.collection===this.destinationCollection()));
+  readonly newSheetNameConflict=computed(()=>{
+    const name=this.stagedSheet()?.name;
+    return !!name&&this.sheetList().some(sheet=>normalizedOption(sheet.name)===normalizedOption(name));
+  });
+  private destinationCollection(){
+    const origin=this.sheetList().find(sheet=>sheet.id===this.importOriginId());
+    return sheetTemplate((origin??this.baseSheet()).template).collection;
+  }
   readonly filterOperator=signal<'contains'|'equals'|'gte'|'lte'|'empty'>('contains');
   readonly businessSummary=computed(()=>{
     const rows=this.filtered().filter(row=>row.values['sheetSnapshot']!==true);
@@ -147,23 +168,33 @@ export class HuntingSheet {
   readonly nameFromLinks=signal(false);
   readonly temporaryNames=signal(false);
   readonly batchTabs=signal<number[]>([]);
+  readonly batchNames=signal<Record<number,string>>({});
   readonly batchPreview=computed(()=>{
     const state=this.activeImport();
     if(!state)return [];
     return this.batchTabs().flatMap(index=>{
       const tab=state.tabs[index];
       if(!tab)return [];
-      const sheet=makeSheet(this.sheet().template,'batch-'+index,tab.name);
+      const sheet=makeSheet(this.sheet().template,'batch-'+index,(this.batchNames()[index]??tab.name).trim());
       if(this.applyImportDefaults())sheet.defaults={...this.sheet().defaults};
-      const {header}=this.bestHeading(tab);
-      const mapping=this.detectMapping(tab,header);
-      const extra=this.unmatchedColumns(tab,header,mapping);
-      sheet.columns=[...this.sheet().columns,...extra];
+      const selected=index===state.tab;
+      const header=selected?state.header:this.bestHeading(tab).header;
+      const mapping=selected?[...state.mapping]:this.detectMapping(tab,header);
+      const extra=selected?[]:this.unmatchedColumns(tab,header,mapping);
+      sheet.columns=[...this.allColumns().filter(column=>!this.retainedImportColumns().some(item=>item.key===column.key)||mapping.includes(column.key)),...extra];
       const preview=this.previewRows({...state,tab:index,header,mapping},sheet,false);
+      sheet.columns=[...sheet.columns,...preview.extraColumns];
       const unique=[...new Map(preview.valid.map(row=>[JSON.stringify(row.values),row])).values()];
       return [{index,sheet,preview,unique,mapping}];
     });
   });
+  readonly batchNameConflict=computed(()=>{
+    const names=this.batchPreview().map(item=>normalizedOption(item.sheet.name));
+    const saved=new Set(this.sheetList().map(sheet=>normalizedOption(sheet.name)));
+    return names.some(name=>!name||saved.has(name))||new Set(names).size!==names.length;
+  });
+  readonly canImportBatch=computed(()=>this.batchPreview().length>0&&!this.batchNameConflict()&&
+    this.batchPreview().every(item=>item.unique.length>0&&item.preview.errors.length===0));
   readonly importCurrency=signal('');
   readonly currencies=currencies;
   readonly numeric=number;
@@ -185,7 +216,7 @@ export class HuntingSheet {
   });
   readonly linkedSheet=signal('');
   readonly activeSheetId=computed(()=>this.linkedSheet()||(this.module()?this.store.prefs().huntingModuleActive[this.moduleId()]:this.store.prefs().huntingActive));
-  readonly sheet=computed(()=>this.stagedSheet()??this.sheetList().find(item=>item.id===this.activeSheetId()&&!item.archived)??this.sheetList()[0]);
+  readonly sheet=computed(()=>this.stagedSheet()??this.sheetList().find(item=>item.id===(this.importDestinationId()||this.activeSheetId())&&!item.archived)??this.sheetList()[0]);
   private activeChange(current:ReturnType<Workspace['prefs']>,id:string){
     return this.module()?{huntingModuleActive:{...current.huntingModuleActive,[this.moduleId()]:id}}:{huntingActive:id};
   }
@@ -195,7 +226,15 @@ export class HuntingSheet {
     const layout=sheet.template==='pakistan'?[...sheet.columns,...templateColumns(sheet.template).filter(column=>!sheet.columns.some(existing=>existing.key===column.key||
       existing.label.toLowerCase()===column.label.toLowerCase()))]:sheet.columns;
     const columns=this.collection()==='products'?withProductHuntingColumns(layout):layout;
-    return [...columns,...this.retainedImportColumns(),...templateColumns(this.sheet().template).filter(column=>
+    const imported=[...this.stagedColumns().values(),...this.retainedImportColumns()].filter(column=>!columns.some(item=>item.key===column.key));
+    if(this.collection()==='products'){
+      for(const column of [{key:'sku',label:'SKU',kind:'text'},{key:'workbookProductId',label:'Product ID',kind:'text'},
+        {key:'status',label:'Research status',kind:'dropdown',options:statuses}] satisfies SheetColumn[]){
+        if(![...columns,...imported].some(item=>item.key===column.key||
+          column.key!=='status'&&normalizeHeader(item.label)===normalizeHeader(column.label)))imported.push({...column,hidden:true});
+      }
+    }
+    return [...columns,...imported,...templateColumns(this.sheet().template).filter(column=>
       ['targetMargin','targetPrice','minimumProfitPrice','costingReviewed','sales','last30','soldListings'].includes(column.key)&&!columns.some(current=>current.key===column.key)
     ).map(column=>({...column,hidden:true}))];
   });
@@ -260,10 +299,24 @@ export class HuntingSheet {
   readonly headers=computed(()=>this.activeImport()?.tabs[this.activeImport()!.tab]?.rows[this.activeImport()!.header]??[]);
   readonly importGrid=computed(()=>this.importPreview().grid.slice((this.currentPage()-1)*25,this.currentPage()*25));
   readonly importPreview=computed(()=>this.previewRows(this.activeImport(),this.sheet(),true));
+  readonly dropdownIssues=computed(()=>{
+    const current=this.importPreview().issues;
+    const issues=new Map<string,DropdownIssue>();
+    for(const item of [...current,...this.batchPreview().filter(batch=>batch.index!==this.activeImport()?.tab).flatMap(batch=>batch.preview.issues)]){
+      const previous=issues.get(item.key);
+      issues.set(item.key,{...item,label:previous?.label??item.label,count:item.count+(previous?.count??0)});
+    }
+    return [...issues.values()];
+  });
+  readonly reviewedCounts=computed(()=>this.reviewedImports().reduce((sum,item)=>({
+    rows:sum.rows+item.total,valid:sum.valid+item.candidates.length,warnings:sum.warnings+item.warnings,
+  }),{rows:0,valid:0,warnings:0}));
   readonly importIdentifier=computed(()=>this.identifier()||(this.importMode()==='merge'?'name':''));
   readonly identifierColumns=computed(()=>this.editableColumns().filter(column=>
     ['text','number','url','relation'].includes(column.kind)));
   readonly importErrors=computed(()=>this.importPreview().errors.length+this.reviewedImports().reduce((total,file)=>total+file.errors,0));
+  readonly invalidImportRows=computed(()=>this.importPreview().grid.filter(row=>!!row.error).length+
+    this.reviewedImports().reduce((total,file)=>total+file.total-file.candidates.length,0));
   readonly replaceProtected=computed(()=>this.source().length>0&&['movements','returns','orders'].includes(this.collection()));
   readonly importPlan=computed(()=>{
     const preview=this.importPreview(), sheet=this.sheet(), mode=this.importMode(), identifier=this.importIdentifier();
@@ -271,7 +324,8 @@ export class HuntingSheet {
     const existing=this.source(), columns=this.editableColumns();
     const defaults=this.newValues(false);
     const fingerprintColumns=columns.filter(column=>
-      !['market','platform','status','importedProfit','importedRoi','importedMargin'].includes(column.key));
+      !['market','platform','status','custom_import_value_status','importedProfit','importedRoi','importedMargin'].includes(column.key)&&
+      !column.key.startsWith('custom_import_formula_'));
     const fingerprint=(row:Entry)=>JSON.stringify([row.values['platform']??defaults['platform'],
       row.values['market']??defaults['market'],...fingerprintColumns.map(column=>{
           const value=row.values[column.key];
@@ -288,21 +342,38 @@ export class HuntingSheet {
     this.duplicateAction.set(mode==='merge'?'update':'skip');
   }
   private previewRows(state:ImportState|null,sheet:HuntingConfig,manual:boolean){
-    if(!state)return {valid:[],candidates:[],errors:[],warnings:[],grid:[],inferredFee:false};
-    const fixes=manual?this.fixes():{};
+    const issues=new Map<string,DropdownIssue>(), extraColumns=new Map<string,SheetColumn>();
+    if(!state)return {valid:[],candidates:[],errors:[],warnings:[],grid:[],inferredFee:false,issues:[],extraColumns:[],total:0};
+    const selected=state.tab===this.activeImport()?.tab;
+    const fixes=manual||selected?this.fixes():{};
+    const actions=this.dropdownActions();
+    const template=sheetTemplate(sheet.template);
+    const preserve=(column:SheetColumn,kind:'value'|'formula',value:Value,values:Values,explicit:Set<string>)=>{
+      const key='custom_import_'+kind+'_'+column.key;
+      const existing=sheet.columns.find(item=>item.key===key);
+      if(!existing&&!extraColumns.has(key)){
+        const base=kind==='value'?'Original '+column.label:'Original formula for '+column.label;
+        let label=base,suffix=2;
+        const labels=[...sheet.columns,...extraColumns.values()].map(item=>normalizeHeader(item.label));
+        while(labels.includes(normalizeHeader(label)))label=base+' ('+suffix+++')';
+        extraColumns.set(key,{key,label,kind:'text',hidden:kind==='formula'});
+      }
+      values[key]=value;
+      explicit.add(key);
+    };
     const partial=manual&&this.importMode()!=='replace'&&this.duplicateAction()==='update'&&!!this.importIdentifier();
     const ledger=sheet.template==='courier-remittance'&&state.mapping.includes('order');
-    const derive=manual?this.nameFromLinks():state.mapping.some(key=>['supplierUrl','url','competitorUrl'].includes(key));
+    const derive=manual||selected?this.nameFromLinks():state.mapping.some(key=>['supplierUrl','url','competitorUrl'].includes(key));
     const columns=manual?this.editableColumns():fieldsForImport(sheet.columns), missing=columns.filter(column=>column.required&&!state.mapping.includes(column.key)&&!(column.key==='name'&&(derive||this.temporaryNames()||ledger))&&
       !(this.applyImportDefaults()&&hasValue(sheet.defaults[column.key])));
     const grid:ImportGridRow[]=[];
     let inferredFee=false;
     const valid:Entry[]=[], candidates:ImportCandidate[]=[], errors:{line:number; message:string; name:string}[]=[], warnings:string[]=[];
-    if(missing.length&&!partial)return {valid,candidates,errors:[{line:0,message:'Map '+missing.map(column=>column.label).join(', ')+' before importing.',name:''}],warnings,grid,inferredFee};
     const tab=state.tabs[state.tab];
+    if(missing.length&&!partial)errors.push({line:0,message:'Map '+missing.map(column=>column.label).join(', ')+' before importing.',name:''});
     const priceColumn=state.mapping.indexOf('price');
-    const productFields=['name','supplierUrl','url','competitorUrl','cost','price'];
-    const hasProductFields=this.collection()==='products'&&state.mapping.some(key=>productFields.includes(key));
+    const productFields=['name','sku','workbookProductId','supplierUrl','url','competitorUrl','cost','price'];
+    const hasProductFields=template.collection==='products'&&state.mapping.some(key=>productFields.includes(key));
     tab.rows.slice(state.header+1).forEach((row,index)=>{
       const mapped=Object.fromEntries(state.mapping.flatMap((key,position)=>key&&row[position]?[[key,row[position]]]:[]));
       const fields=hasProductFields&&!partial?productFields:Object.keys(mapped);
@@ -311,18 +382,56 @@ export class HuntingSheet {
       }))return;
       const line=index+state.header+2;
       const values=this.newValues(this.applyImportDefaults(),sheet);
-      const explicit=new Set<string>();
+      if(this.stagedSheet())for(const key of ['platform','market','currency']){
+        if(hasValue(sheet.defaults[key]))values[key]=sheet.defaults[key];
+      }
+      if(template.collection==='products'&&values['status']==='Approved'){
+        values['status']='Draft';
+        delete values[defaultsKey(sheet.id,'status')];
+      }
+      const explicit=new Set<string>(), unresolved:string[]=[];
+      const readValue=(column:SheetColumn,raw:Value)=>{
+        if(column.kind!=='dropdown'||!hasValue(raw)||matchingOption(column,raw))return raw;
+        const label=String(raw);
+        const key=column.key+':'+normalizedOption(raw);
+        const previous=issues.get(key);
+        const inherited=sheet.defaults[column.key];
+        const safeDefault=column.key==='status'&&template.collection==='products'?'Draft':null;
+        const defaultValue=inherited!=='Approved'?matchingOption(column,inherited)??(safeDefault??undefined):safeDefault??undefined;
+        issues.set(key,{key,column,label:previous?.label??label,count:(previous?.count??0)+1,defaultValue});
+        const action=actions[key];
+        if(action?.kind==='value'&&matchingOption(column,action.value)){
+          preserve(column,'value',raw,values,explicit);
+          warnings.push('Row '+line+' · '+column.label+' was mapped to '+action.value+'. Original value retained.');
+          return action.value;
+        }
+        if(action?.kind==='default'&&defaultValue){
+          preserve(column,'value',raw,values,explicit);
+          warnings.push('Row '+line+' · '+column.label+' used the supported default '+defaultValue+'. Original value retained.');
+          return defaultValue;
+        }
+        if(!column.required&&(action?.kind==='skip'||action?.kind==='preserve')){
+          if(action.kind==='preserve')preserve(column,'value',raw,values,explicit);
+          if(column.key==='status'&&template.collection==='products')values[column.key]='Draft';
+          else delete values[column.key];
+          delete values[defaultsKey(sheet.id,column.key)];
+          warnings.push('Row '+line+' · '+column.label+(action.kind==='preserve'?' retained in an original-value text field.':' was skipped by your mapping.'));
+          return null;
+        }
+        unresolved.push(column.label+' (“'+label+'”)');
+        return null;
+      };
       const gridRow:ImportGridRow={line,values};
       grid.push(gridRow);
       const detectedCurrencies=new Set<string>();
       const deriveName=derive&&!hasValue(mapped['name']?.value);
       try {
         const market=worksheetMarket(tab.name);
-        if(market&&!mapped['market']?.value){
+        if(market&&!mapped['market']?.value&&!sheet.defaults['market']){
           values['market']=market;
           delete values[defaultsKey(sheet.id,'market')];
         }
-        const currency=manual?this.importCurrency():currencyFor[market];
+        const currency=manual||selected?this.importCurrency():sheet.defaults['currency']?null:currencyFor[market];
         if(currency){
           values['currency']=currency;
           delete values[defaultsKey(sheet.id,'currency')];
@@ -340,7 +449,14 @@ export class HuntingSheet {
           if(!target)continue;
           const cell=row[position]??emptyCell;
           const replacement=fixes[line+':'+target];
-          if(!hasValue(replacement)&&!hasValue(cell.value)&&!cell.link)continue;
+          if(!hasValue(replacement)&&!hasValue(cell.value)&&!cell.link){
+            const formulaColumn=columns.find(column=>column.key===target);
+            if(cell.formula&&formulaColumn){
+              preserve(formulaColumn,'formula','='+cell.formula,values,explicit);
+              warnings.push('Row '+line+' · '+formulaColumn.label+' has no cached formula result. The original formula was retained as text.');
+            }
+            continue;
+          }
           let key=target;
           if(target==='ambiguousFee'){
             const unit=this.feeUnit()||classifyFee(cell,priceColumn,line);
@@ -362,22 +478,28 @@ export class HuntingSheet {
             // Some worksheets use a link column for either a URL or the product title.
             if(deriveName&&values['name']&&key==='supplierUrl'&&!hasValue(replacement)&&!cell.link&&
               typeof raw==='string'&&!/^(?:[a-z]+:\/\/|www\.)/i.test(raw))continue;
-            const value=column.relation?this.importRelation(column,raw):parseSheetValue(column,raw);
+            const corrected=readValue(column,raw);
+            const value=column.relation?this.importRelation(column,corrected):parseSheetValue(column,corrected);
             if(!hasValue(value))continue;
             values[key]=value;
+            if(cell.formula&&key.startsWith('custom_')&&!hasValue(replacement)){
+              preserve(column,'formula','='+cell.formula,values,explicit);
+              warnings.push('Row '+line+' · '+column.label+' uses the cached result. Its original formula was retained as text.');
+            }
             explicit.add(key);
             delete values[defaultsKey(sheet.id,key)];
           }
         }
-        for(const column of columns.filter(item=>fixes[line+':'+item.key]!==undefined)){
+        for(const column of columns.filter(item=>!state.mapping.includes(item.key)&&fixes[line+':'+item.key]!==undefined)){
           const raw=fixes[line+':'+column.key];
-          const value=column.relation?this.importRelation(column,raw):parseSheetValue(column,raw);
+          const corrected=readValue(column,raw);
+          const value=column.relation?this.importRelation(column,corrected):parseSheetValue(column,corrected);
           if(!hasValue(value))continue;
           values[column.key]=value;
           explicit.add(column.key);
           delete values[defaultsKey(sheet.id,column.key)];
         }
-        const explicitCurrency=state.mapping.some((key,position)=>key==='currency'&&hasValue(row[position]?.value))||hasValue(fixes[line+':currency']);
+        const explicitCurrency=explicit.has('currency');
         if(detectedCurrencies.size>1||explicitCurrency&&detectedCurrencies.size&&!detectedCurrencies.has(String(values['currency'])))
           throw new Error('Currency symbols or codes conflict. Use the same currency for every amount in this row.');
         if(!explicitCurrency&&detectedCurrencies.size){
@@ -401,14 +523,17 @@ export class HuntingSheet {
             explicit.add('tax');
           }
         }
+        if(unresolved.length)throw new Error('Map unsupported values: '+unresolved.join(', ')+'.');
         if(gridRow.fee!==undefined)throw new Error('Choose whether Marketplace fee is a percentage or a currency amount.');
         if(!hasValue(values['name'])&&ledger&&values['order'])values['name']='COD · '+enumValue(mapped['order']?.value,'statement line '+line);
         if(!hasValue(values['name'])&&this.temporaryNames()){
           values['name']='Unidentified item · '+tab.name+' · row '+line;
           values['status']='Draft';
         }
-        if(this.collection()==='products'&&values['status']==='Approved'&&this.store.assessResearch(values).approvalBlocked)
+        if(template.collection==='products'&&values['status']==='Approved'&&this.store.assessResearch(values).approvalBlocked)
           throw new Error('Resolve the serious product risk or failed compliance review before approving.');
+        if(template.collection==='products'&&explicit.has('status')&&values['status']==='Archived')
+          warnings.push('Row '+line+' · Archived products can be found in the Product Database with the Archived status filter.');
         if(!partial)this.validate(values,columns);
         if(this.collection()==='returns'&&values['resolution']==='Resolved')
           throw new Error('Import this return as Pending, then resolve it after reviewing the linked order.');
@@ -436,7 +561,7 @@ export class HuntingSheet {
         errors.push({line,message:gridRow.error,name:enumValue(values['name'])});
       }
     });
-    return {valid,candidates,errors,warnings,grid,inferredFee};
+    return {valid,candidates,errors,warnings,grid,inferredFee,issues:[...issues.values()],extraColumns:[...extraColumns.values()],total:grid.length};
   }
 
   columnWidth(column:SheetColumn) {
@@ -464,6 +589,10 @@ export class HuntingSheet {
   cancelImport() {
     this.rawImport.set(null);
     this.stagedSheet.set(null);
+    this.importOriginId.set('');
+    this.importDestinationId.set('');
+    this.newSheetDraft.set(null);
+    this.dropdownActions.set({});
     this.retainedImportColumns.set([]);
     this.setImportMode('append');
     this.identifier.set('');
@@ -472,6 +601,7 @@ export class HuntingSheet {
     this.reviewedImports.set([]);
     this.applyImportDefaults.set(true);
     this.batchTabs.set([]);
+    this.batchNames.set({});
     this.temporaryNames.set(false);
     this.page.set(1);
   }
@@ -915,38 +1045,113 @@ export class HuntingSheet {
         catch(error){throw new Error(file.name+': '+errorText(error));}
       }
       if(scope!==this.scope())return;
+      const active=this.sheet();
+      this.importOriginId.set(active.id);
+      this.importDestinationId.set(active.id);
       this.importFiles.set(workbooks);
+      const pakistan=workbooks.length===1?workbooks[0].tabs.find(tab=>tab.rows.slice(0,10).some(row=>{
+        const headers=new Set(row.map(cell=>normalizeHeader(enumValue(cell.value))));
+        return ['productname','researchrank','moqaslisted','demandevidencelink'].every(key=>headers.has(key));
+      })):undefined;
+      if(pakistan&&this.destinationCollection()==='products'&&this.moduleId()==='hunting-sheet'&&active.template!=='pakistan'){
+        const existing=this.importTargetOptions().find(sheet=>sheet.template==='pakistan'&&normalizedOption(sheet.name)===normalizedOption(pakistan.name));
+        if(existing)this.importDestinationId.set(existing.id);
+        else{
+          const draft=this.createImportDraft('pakistan',crypto.randomUUID(),pakistan.name);
+          this.newSheetDraft.set(draft);
+          this.stagedSheet.set(draft);
+        }
+      }
       this.openImportFile();
     }catch(error){this.cancelImport();this.store.notify(error,true);}
     finally{this.spreadsheetBusy.set(false);}
   }
-  private openImportFile(useCurrentSheet=false){
+  private openImportFile(){
     const file=this.importFiles()[this.fileIndex()];
     if(!file)return;
     this.retainedImportColumns.set([]);
     this.batchTabs.set([]);
+    this.batchNames.set({});
     const pakistanTab=file.tabs.findIndex(tab=>tab.rows.slice(0,10).some(row=>{
       const headers=new Set(row.map(cell=>normalizeHeader(enumValue(cell.value))));
       return ['productname','researchrank','moqaslisted','demandevidencelink'].every(key=>headers.has(key));
     }));
-    const active=this.sheet();
-    const matchesPakistanLayout=active.template==='pakistan'&&active.columns.some(column=>column.key==='workbookProductId');
-    if(!useCurrentSheet&&this.importFiles().length===1&&pakistanTab>=0&&this.moduleId()==='hunting-sheet'&&!matchesPakistanLayout){
-      this.stagedSheet.set(makeSheet('pakistan',crypto.randomUUID(),file.tabs[pakistanTab].name));
-    }
-    this.rawImport.set({...file,tab:0,header:0,mapping:[],scope:this.scope()});
     const best=file.tabs.map(tab=>this.bestHeading(tab).score);
+    this.rawImport.set({...file,tab:0,header:0,mapping:[],scope:this.scope()});
     this.selectImportTab(pakistanTab>=0?pakistanTab:best.indexOf(best.reduce((max,score)=>Math.max(max,score),-1)));
   }
-  importIntoCurrentSheet(){
+  setImportDestination(destination:'existing'|'new'){
+    const state=this.activeImport();
+    if(!state||this.fileIndex())return;
+    if(destination==='new'){
+      const active=this.sheet();
+      const name=state.tabs.length===1&&state.tabs[0].name!=='CSV'?state.tabs[0].name:state.name.replace(/\.[^.]+$/,'');
+      const draft=this.newSheetDraft()??this.createImportDraft(active.template,crypto.randomUUID(),name);
+      this.newSheetDraft.set(draft);
+      this.stagedSheet.set(draft);
+      this.setImportMode('append');
+    }else{
+      this.stagedSheet.set(null);
+    }
+    this.retargetImport(state);
+  }
+  chooseImportSheet(id:string){
+    const state=this.activeImport();
+    if(!state||this.fileIndex()||!this.importTargetOptions().some(sheet=>sheet.id===id))return;
+    this.importDestinationId.set(id);
     this.stagedSheet.set(null);
-    this.openImportFile(true);
+    this.retargetImport(state);
+  }
+  changeImportTemplate(template:string){
+    const draft=this.stagedSheet(), state=this.activeImport();
+    if(!draft||!state||this.fileIndex()||!this.importTargetTemplates().some(item=>item.id===template))return;
+    const next=this.createImportDraft(template,draft.id,draft.name);
+    this.stagedSheet.set(next);
+    this.newSheetDraft.set(next);
+    this.retargetImport(state);
+  }
+  private createImportDraft(template:string,id:string,name:string) {
+    const draft=makeSheet(template,id,name), prefs=this.store.prefs();
+    return {...draft,defaults:{platform:prefs.platform,market:prefs.market,currency:prefs.currency,...draft.defaults}};
+  }
+  changeNewSheet(key:'name'|'platform'|'market'|'currency',value:string){
+    const sheet=this.stagedSheet();
+    if(!sheet||this.fileIndex())return;
+    const next=key==='name'?{...sheet,name:value}:{...sheet,defaults:{...sheet.defaults,[key]:value}};
+    this.stagedSheet.set(next);
+    this.newSheetDraft.set(next);
+    if(key==='currency')this.importCurrency.set('');
+  }
+  private retargetImport(state:ImportState){
+    this.rawImport.set({...state,scope:this.scope()});
+    this.setHeader(this.bestHeading(state.tabs[state.tab]).header);
+  }
+  setDropdownAction(key:string,value:string){
+    const kind=value==='skip'||value==='default'||value==='preserve'?value:null;
+    this.dropdownActions.update(actions=>{
+      const next={...actions};
+      if(kind)next[key]={kind};
+      else if(value.startsWith('value:'))next[key]={kind:'value',value:value.slice(6)};
+      else delete next[key];
+      return next;
+    });
+  }
+  dropdownSelection(key:string){
+    const action=this.dropdownActions()[key];
+    return action?.kind==='value'?'value:'+action.value:action?.kind??'';
+  }
+  async backupBeforeReplace(){
+    try{
+      if(this.store.mode()==='cloud')await this.store.refresh();
+      const {json}=await this.store.backup();
+      download('tradelens-before-sheet-replace-'+dateOnly()+'.json',json,'application/json');
+    }catch(error){this.store.notify(error,true);}
   }
   reviewNextFile(){
     if(!this.activeImport()||!this.hasNextFile())return;
     const preview=this.importPreview();
     this.reviewedImports.update(files=>[...files,{candidates:preview.candidates,
-      columns:this.mappedImportColumns(),errors:preview.errors.length}]);
+      columns:[...this.mappedImportColumns(),...preview.extraColumns],errors:preview.errors.length,warnings:preview.warnings.length,total:preview.total}]);
     this.fileIndex.update(index=>index+1);
     this.openImportFile();
   }
@@ -979,7 +1184,7 @@ export class HuntingSheet {
     this.rawImport.set({...state,header,mapping});
     this.page.set(1);
     this.nameFromLinks.set(this.collection()==='products'&&!mapping.includes('name')&&mapping.some(key=>['supplierUrl','url','competitorUrl'].includes(key)));
-    this.importCurrency.set(currencyFor[worksheetMarket(state.tabs[state.tab].name)]??'');
+    this.importCurrency.set(this.sheet().defaults['currency']?'':currencyFor[worksheetMarket(state.tabs[state.tab].name)]??'');
     this.fixes.set({});this.feeUnit.set('');
   }
   private detectMapping(tab:IncomingTab,header:number) {
@@ -1010,8 +1215,9 @@ export class HuntingSheet {
       if(!label||mapping[index]||computedHeaders.has(normalizeHeader(label)))continue;
       const key='custom_'+crypto.randomUUID();
       const samples=tab.rows.slice(header+1).map(row=>row[index]).filter(cell=>cell&&(hasValue(cell.value)||cell.link));
-      const kind=samples.length&&samples.every(cell=>cell.link||(typeof cell.value==='string'&&/^https?:/i.test(cell.value)))?'url':
-        samples.length&&samples.every(cell=>typeof cell.value==='number')?'number':'text';
+      const kind=!samples.length?'text':samples.every(cell=>cell.link||(typeof cell.value==='string'&&/^https?:/i.test(cell.value)))?'url':
+        samples.every(cell=>cell.percent)?'percentage':samples.every(cell=>cell.money)?'currency':
+        samples.every(cell=>typeof cell.value==='boolean')?'checkbox':samples.every(cell=>typeof cell.value==='number')?'number':'text';
       let unique=label, suffix=2;
       while(used.has(normalizeHeader(unique)))unique=label+' ('+suffix+++')';
       used.add(normalizeHeader(unique));
@@ -1037,16 +1243,19 @@ export class HuntingSheet {
     if(matches.length===1)return matches[0].id;
     throw new Error('Use a valid and unique '+column.label+' ID, name or SKU.');
   }
-  customFromImport(index:number) {
-    const label=enumValue(this.headers()[index]?.value).trim();
-    if(!label)return;
-    const existing=this.editableColumns().find(column=>normalizeHeader(column.label)===normalizeHeader(label));
-    if(existing&&!this.activeImport()?.mapping.includes(existing.key)){this.mapImport(index,existing.key);return;}
-    if(this.allColumns().some(column=>normalizeHeader(column.label)===normalizeHeader(label))){
-      this.store.notify('This field name already exists. Map to the existing field or leave the column unmapped.',true);
+  customFromImport(index:number,kind:SheetKind) {
+    if(!importFieldTypes.includes(kind))return;
+    const label=enumValue(this.headers()[index]?.value).trim(), state=this.activeImport();
+    if(!label||!state)return;
+    const staged=this.retainedImportColumns().find(column=>column.key===state.mapping[index]);
+    if(staged){
+      this.retainedImportColumns.update(columns=>columns.map(column=>column.key===staged.key?{...column,kind}:column));
       return;
     }
-    const column:SheetColumn={key:'custom_'+crypto.randomUUID(),label,kind:'text'};
+    const labels=new Set(this.allColumns().map(column=>normalizeHeader(column.label)));
+    let unique=label,suffix=2;
+    while(labels.has(normalizeHeader(unique)))unique=label+' ('+suffix+++')';
+    const column:SheetColumn={key:'custom_'+crypto.randomUUID(),label:unique,kind};
     this.retainedImportColumns.update(columns=>[...columns,column]);
     this.mapImport(index,column.key);
   }
@@ -1080,12 +1289,15 @@ export class HuntingSheet {
   toggleBatchTab(index:number,selected:boolean) {
     this.batchTabs.update(tabs=>selected?[...tabs,index]:tabs.filter(tab=>tab!==index));
   }
+  nameBatchSheet(index:number,name:string) {
+    this.batchNames.update(names=>({...names,[index]:name}));
+  }
   async importBatch() {
     const plan=this.batchPreview();
-    if(!plan.length||this.spreadsheetBusy()||this.saving()||this.changes().length)return;
+    if(!this.canImportBatch()||this.spreadsheetBusy()||this.saving()||this.changes().length)return;
     const sheets=plan.map(item=>({...item.sheet,id:crypto.randomUUID(),columns:structuredClone(item.sheet.columns)}));
-    const rows=plan.flatMap((item,index)=>item.unique.map(row=>{
-      const values:Values={...row.values,[membershipKey]:sheets[index].id};
+    const rows=plan.flatMap((item,index)=>item.unique.map((row,position)=>{
+      const values:Values={...row.values,[membershipKey]:sheets[index].id,sheetImportPosition:position+1};
       for(const field of Object.keys(values).filter(key=>key.startsWith('sheetDefault_'+item.sheet.id+'_'))){
         const key=field.slice(('sheetDefault_'+item.sheet.id+'_').length);
         values[defaultsKey(sheets[index].id,key)]=values[field];
@@ -1093,11 +1305,13 @@ export class HuntingSheet {
       }
       return {...row,values};
     }));
+    if(!this.confirmImportedApprovals(rows))return;
     const errors=plan.reduce((count,item)=>count+item.preview.errors.length,0);
     const duplicates=plan.reduce((count,item)=>count+item.preview.valid.length-item.unique.length,0);
-    if(await this.updateSheets(current=>({
-      huntingSheets:[...current.huntingSheets,...sheets],...this.activeChange(current,sheets[0].id),
-    }),rows)){
+    if(await this.updateSheets(current=>{
+      this.checkImportNames(current.huntingSheets,sheets);
+      return {huntingSheets:[...current.huntingSheets,...sheets],...this.activeChange(current,sheets[0].id)};
+    },rows)){
       this.cancelImport();
       await this.selectSheet(sheets[0].id);
       this.store.notify(rows.length+' imported into '+sheets.length+' sheets, '+duplicates+' duplicates skipped, '+errors+' errors skipped.');
@@ -1107,19 +1321,24 @@ export class HuntingSheet {
     const result=this.importPlan(), mode=this.importMode(), active=this.sheet(), errors=this.importErrors();
     if(!this.activeImport()||this.hasNextFile()||!result.plan||this.spreadsheetBusy()||this.saving()||this.changes().length||
       (!this.importPreview().valid.length&&!this.reviewedImports().length))return;
-    if(mode==='replace'&&(errors||this.replaceProtected()||!result.plan.added))return;
+    if(this.stagedSheet()&&(!active.name.trim()||this.newSheetNameConflict())||mode==='replace'&&(errors||this.replaceProtected()||!result.plan.added))return;
     const existing=this.source();
+    if(!this.confirmImportedApprovals(result.plan.rows,existing))return;
     if(mode==='replace'&&!confirm('Replace '+existing.length+' saved records in “'+active.name+'” with '+result.plan.added+
       ' imported records? This removes the current records from this sheet.'))return;
     this.spreadsheetBusy.set(true);
     try {
-      const imported=[...this.stagedColumns().values(),...this.mappedImportColumns()];
-      const columns=[...active.columns,...imported.filter(column=>!active.columns.some(item=>item.key===column.key))];
-      const staged=!!this.stagedSheet();
-      const settings:Parameters<Workspace['settings']>[0]|undefined=imported.length||staged?current=>({
-        huntingSheets:[...current.huntingSheets.filter(item=>item.id!==active.id),{...active,columns}],
-        ...(staged?this.activeChange(current,active.id):{}),
-      }):undefined;
+      const imported=new Map([...this.stagedColumns().values(),...this.mappedImportColumns(),...this.importPreview().extraColumns]
+        .map(column=>[column.key,column] as const));
+      const columns=[...active.columns,...[...imported.values()].filter(column=>!active.columns.some(item=>item.key===column.key))];
+      const staged=!!this.stagedSheet(), activate=staged||active.id!==this.activeSheetId();
+      const settings:Parameters<Workspace['settings']>[0]|undefined=imported.size||activate?current=>{
+        if(staged)this.checkImportNames(current.huntingSheets,[active]);
+        return {
+          ...(imported.size||staged?{huntingSheets:[...current.huntingSheets.filter(item=>item.id!==active.id),{...active,name:active.name.trim(),columns}]}:{}),
+          ...(activate?this.activeChange(current,active.id):{}),
+        };
+      }:undefined;
       const existingIds=new Set(existing.map(row=>row.id));
       let position=mode==='replace'?0:existing.reduce((max,row)=>Math.max(max,number(row.values['sheetImportPosition'])??0),0);
       const rows=result.plan.rows.map(row=>existingIds.has(row.id)?row:
@@ -1129,10 +1348,25 @@ export class HuntingSheet {
       const {added,updated,skipped}=result.plan;
       this.store.notify((added?added+' imported, ':updated?'':'No records added. ')+(updated?updated+' updated, ':'')+
         skipped+' duplicates skipped.'+(errors?' '+errors+' invalid rows skipped.':''));
+      if(rows.length&&this.linkedSheet())this.linkedSheet.set(active.id);
       this.cancelImport();
-      if(active.template==='pakistan'){this.query.set('');this.page.set(1);}
+      if(active.template==='pakistan'||activate){this.query.set('');this.page.set(1);}
     }catch(error){this.store.notify(error,true);}
     finally{this.spreadsheetBusy.set(false);}
+  }
+  private confirmImportedApprovals(rows:Entry[],existing:Entry[]=[]){
+    const alreadyApproved=new Set(existing.filter(row=>row.values['status']==='Approved').map(row=>row.id));
+    const approvals=rows.filter(row=>row.collection==='products'&&row.values['status']==='Approved'&&!alreadyApproved.has(row.id)).length;
+    return !approvals||confirm('The import marks '+approvals+' products as Approved. Confirm this approval decision?');
+  }
+  private checkImportNames(saved:HuntingConfig[],incoming:HuntingConfig[]){
+    const templates=new Set(this.templates().map(template=>template.id));
+    const taken=new Set([...this.sheetList(),...saved.filter(sheet=>templates.has(sheet.template))].map(sheet=>normalizedOption(sheet.name)));
+    for(const sheet of incoming){
+      const name=normalizedOption(sheet.name);
+      if(!name||taken.has(name))throw new Error('A sheet name is empty or already in use. Choose a different name before importing.');
+      taken.add(name);
+    }
   }
   async decide(row:SheetDraft,status:'Approved'|'Rejected'|'Researching'){
     if(!row.previous||!confirm(status==='Researching'?'Return this product to research?':status+' is a recorded business decision. Continue?'))return;

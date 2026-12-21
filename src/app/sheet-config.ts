@@ -138,19 +138,24 @@ export function externalUrl(value:Value|undefined) {
   } catch {return null;}
 }
 
+export const normalizedOption=(value:Value)=>String(value??'').trim().replace(/\s+/g,' ').toLowerCase();
+export function matchingOption(column:SheetColumn,value:Value) {
+  return column.options?.find(option=>normalizedOption(option)===normalizedOption(value));
+}
+
 export function parseSheetValue(column:SheetColumn,raw:Value):Value {
   if(raw===null||typeof raw==='string'&&!raw.trim())return null;
   const text=String(raw).trim();
   if(column.kind==='checkbox'){
-    if(['true','yes','1','x'].includes(text.toLowerCase()))return true;
-    if(['false','no','0'].includes(text.toLowerCase()))return false;
+    if(['true','yes','1','x'].includes(normalizedOption(text)))return true;
+    if(['false','no','0'].includes(normalizedOption(text)))return false;
     throw new Error(column.label+' must be yes or no.');
   }
   if(column.kind==='url'&&!externalUrl(text))throw new Error(column.label+' must be an HTTP or HTTPS link.');
   if(column.kind==='date'&&(!/^\d{4}-\d{2}-\d{2}$/.test(text)||new Date(text).toJSON()?.slice(0,10)!==text))
     throw new Error(column.label+' must be a valid date (YYYY-MM-DD).');
   if(column.kind==='dropdown'){
-    const option=column.options?.find(item=>item.toLowerCase()===text.toLowerCase());
+    const option=matchingOption(column,text);
     if(!option)throw new Error('Choose a supported value for '+column.label+'.');
     return option;
   }

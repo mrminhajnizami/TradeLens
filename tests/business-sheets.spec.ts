@@ -55,7 +55,7 @@ test('Pakistan workbook preserves 20 fixtures, unknown headers, links and percen
   await expect(field(page,'Worksheet').locator('option:checked')).toHaveText('Pakistan');
   await page.getByLabel('Fill missing values from sheet defaults').check();
   await expect(page.getByText('20 valid rows · 0 with errors',{exact:true})).toBeVisible();
-  await expect(page.getByText('20 financial discrepancies',{exact:true})).toBeVisible();
+  await expect(page.getByText('20 non-blocking warnings',{exact:true})).toBeVisible();
   await button(page,'Import products').click();
   await expect(page.getByText('20 imported, 0 duplicates skipped.',{exact:true})).toBeVisible();
   await page.reload();

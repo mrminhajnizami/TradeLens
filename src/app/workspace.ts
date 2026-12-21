@@ -1,4 +1,4 @@
-import type { HuntingConfig, SheetImportMapping, SheetPreset } from './sheet-config';
+import { sheetMembership, type HuntingConfig, type SheetImportMapping, type SheetPreset } from './sheet-config';
 import { Injectable, computed, signal } from '@angular/core';
 import { openDB, type DBSchema } from 'idb';
 import type { SupabaseClient } from '@supabase/supabase-js';
@@ -16,6 +16,9 @@ interface Database extends DBSchema {
   files: {key:string; value:StoredFile};
 }
 interface StoredFile {id:string; name:string; type:string; data:Blob;}
+interface SheetImportScope {collection:string; sheet:string; existing:Entry[]; layout:HuntingConfig;}
+const layoutContent=(layout:HuntingConfig)=>JSON.stringify(layout,(_key,value:unknown)=>
+  isObject(value)?Object.fromEntries(Object.entries(value).sort(([left],[right])=>left.localeCompare(right))):value);
 interface BackupFile {id:string; name:string; type:string; data:string;}
 const allowedFiles = ['application/pdf','image/png','image/jpeg','image/webp','text/plain'];
 const maxAttachmentSize = 5_000_000;
@@ -203,22 +206,39 @@ export class Workspace {
     await transaction.done;
     this.prefs.set(next);
   }
-  updateHuntingSheet(changes:Parameters<Workspace['settings']>[0]|undefined,rows:Entry[],remove:Entry[]=[]){
+  updateHuntingSheet(changes:Parameters<Workspace['settings']>[0]|undefined,rows:Entry[],remove:Entry[]=[],importScope?:SheetImportScope){
     return this.serial(async () => {
       const existing=new Map(this.visible().map(row=>[row.id,row]));
+      if(importScope){
+        const expected=new Map(importScope.existing.map(row=>[row.id,row.updated]));
+        const current=[...existing.values()].filter(row=>row.collection===importScope.collection&&
+          sheetMembership(row)===importScope.sheet&&row.values['status']!=='Archived');
+        if(current.length!==expected.size||current.some(row=>expected.get(row.id)!==row.updated))
+          throw new Error('Sheet records changed. Review the updated import preview and try again.');
+      }
+      const checkedSettings=(current:Preferences)=>{
+        const layout=importScope&&current.huntingSheets.find(item=>item.id===importScope.sheet);
+        if(layout&&layoutContent(layout)!==layoutContent(importScope.layout))
+          throw new Error('The sheet layout or defaults changed. Reopen the files and review the import again.');
+        return {...current,...(typeof changes==='function'?changes(current):changes)};
+      };
       for(const row of remove){
         if(existing.get(row.id)?.updated!==row.updated)throw new Error('A record changed. Reload the sheet before replacing its records.');
         if(row.collection==='movements'||row.collection==='returns'||row.collection==='orders')
           throw new Error('Replace is unavailable for posted inventory, order and return records.');
       }
       const now=Date.now();
+      let movementTime=importScope&&importScope.collection==='movements'?this.nextMovementTime([...existing.values()]):now;
       const updated=rows.map(row=>{
         const current=existing.get(row.id);
         if(current && current.updated!==row.updated)throw new Error('A record changed. Reload the sheet before trying again.');
         const values={...row.values};
         this.validate(row.collection,values);
-        const stamp=new Date(Math.max(now,Date.parse(row.updated)+1)).toISOString();
-        return {...row,values,updated:stamp,demo:this.mode()==='local'&&this.demo()};
+        const newMovement=importScope&&row.collection==='movements'&&!current&&values['sheetSnapshot']!==true;
+        const updatedTime=Math.max(newMovement?movementTime:now,Date.parse(row.updated)+1);
+        if(newMovement)movementTime=updatedTime+1;
+        const stamp=new Date(updatedTime).toISOString();
+        return {...row,values,created:newMovement?stamp:row.created,updated:stamp,demo:this.mode()==='local'&&this.demo()};
       });
       const next=new Map(existing);
       for(const row of remove)next.delete(row.id);
@@ -235,16 +255,24 @@ export class Workspace {
           throw new Error('Use the return record to resolve it or enter a correction.');
         if(row.collection==='orders'&&prior&&['status','item','quantity'].some(key=>(row.values[key]??null)!==(prior.values[key]??null)))
           throw new Error('Update the order status or inventory linkage on the order itself.');
+        if(importScope&&row.collection==='orders'&&!prior&&row.values['item']&&
+          ['Dispatched','In transit','Delivered','Delayed','Returned','Returned to Origin','Refunded'].includes(String(row.values['status'])))
+          throw new Error('Import orders with inventory linked as Pending. Post the dispatch from the saved order.');
+        if(importScope&&row.collection==='movements'&&prior){
+          const protectedFields=prior.values['order']||prior.values['returnRecord']?['item','type','quantity','date','cost','currency']:['item'];
+          if(protectedFields.some(key=>(row.values[key]??null)!==(prior.values[key]??null)))
+            throw new Error('Use a correcting movement for changes to posted stock history.');
+        }
       }
       if(updated.length||remove.length)this.validateBusinessEntries([...next.values()]);
       if(this.mode()==='local'){
         const saved=await (await this.database).get('prefs','settings');
         const current={...defaults,...(isObject(saved)?saved:{})};
-        const settings=changes?{...current,...(typeof changes==='function'?changes(current):changes)}:undefined;
+        const settings=changes||importScope?checkedSettings(current):undefined;
         await this.writeLocal(updated,remove.map(row=>row.id),[],settings);
       }else {
         const current=this.prefs();
-        const settings=changes?{...current,...(typeof changes==='function'?changes(current):changes)}:null;
+        const settings=changes||importScope?checkedSettings(current):null;
         await this.commitCloudRows(updated,settings,existing,remove);
       }
     });

@@ -15,13 +15,16 @@ import { advertisingMetrics, financialPeriod, outstandingCod, stockMetrics } fro
 import { courierPerformance, courierQuote, remittanceMetrics } from './courier';
 import { CourierDashboard } from './courier-dashboard';
 import { moduleTemplates, sheetModules } from './sheet-modules';
+import { planSheetImport, type DuplicateAction, type ImportCandidate, type ImportMode } from './hunting-import';
 const moduleTemplateIds=new Set(sheetModules.flatMap(module=>moduleTemplates(module.id).map(template=>template.id)));
 const effectCollections=['orders','movements','returns','advertising','courier-records'];
 
 interface SheetDraft {id:string; scope:string; previous?:Entry; values:Values; error?:string;}
 type FeeUnit=''|'amount'|'percent';
 interface ImportGridRow {line:number; values:Values; error?:string; fee?:Value;}
-interface ImportState {name:string; tabs:IncomingTab[]; tab:number; header:number; mapping:string[]; scope:string;}
+interface ImportFile {name:string; tabs:IncomingTab[];}
+interface ImportState extends ImportFile {tab:number; header:number; mapping:string[]; scope:string;}
+interface ReviewedImport {candidates:ImportCandidate[]; columns:SheetColumn[]; errors:number;}
 const errorText=(error:unknown)=>error && typeof error==='object'&&'message' in error?String(error.message):String(error);
 const hasValue=(value:Value|undefined)=>value!==null&&value!==undefined&&value!=='';
 const defaultsKey=(sheet:string,key:string)=>'sheetDefault_'+sheet+'_'+key;
@@ -43,7 +46,14 @@ export class HuntingSheet {
   readonly linkedCourierQuote=computed(()=>this.store.entries('courier-records').find(row=>row.id===this.route.snapshot.queryParamMap.get('courierQuote')));
   readonly operatingCourierRows=computed(()=>this.store.entries('courier-records'));
   readonly operationalRows=computed(()=>['orders','returns','expenses','movements','inventory','clients','courier-records'].flatMap(collection=>this.store.entries(collection)));
-  readonly importMode=signal<'append'|'merge'|'replace'>('append');
+  readonly importMode=signal<ImportMode>('append');
+  readonly duplicateAction=signal<DuplicateAction>('skip');
+  readonly identifier=signal('');
+  readonly importFiles=signal<ImportFile[]>([]);
+  readonly fileIndex=signal(0);
+  readonly reviewedImports=signal<ReviewedImport[]>([]);
+  readonly stagedColumns=computed(()=>new Map(this.reviewedImports().flatMap(file=>file.columns.map(column=>[column.key,column] as const))));
+  readonly hasNextFile=computed(()=>this.fileIndex()+1<this.importFiles().length);
   readonly retainedImportColumns=signal<SheetColumn[]>([]);
   readonly filterOperator=signal<'contains'|'equals'|'gte'|'lte'|'empty'>('contains');
   readonly businessSummary=computed(()=>{
@@ -158,7 +168,7 @@ export class HuntingSheet {
   readonly currencies=currencies;
   readonly numeric=number;
   readonly rowActions=signal('');
-  readonly applyImportDefaults=signal(false);
+  readonly applyImportDefaults=signal(true);
   readonly fixes=signal<Record<string,Value>>({});
   readonly exportFormat=signal('xlsx');
   readonly exportScope=signal('filtered');
@@ -217,7 +227,10 @@ export class HuntingSheet {
         const actual=number(value), expected=number(rule.value);
         return actual!==null&&expected!==null&&(rule.operator==='gte'?actual>=expected:actual<=expected);
       }));
-    if(!sort)return entries.sort((a,b)=>b.created.localeCompare(a.created));
+    if(!sort)return entries.sort((a,b)=>{
+      const first=number(a.values['sheetImportPosition']), second=number(b.values['sheetImportPosition']);
+      return first===null&&second===null?b.created.localeCompare(a.created):(first??-1)-(second??-1);
+    });
     return entries.sort((a,b)=>{
       const left=a.values[sort.key], right=b.values[sort.key];
       const order=typeof left==='number'&&typeof right==='number'?left-right:String(left??'').localeCompare(String(right??''),undefined,{numeric:true});
@@ -238,34 +251,68 @@ export class HuntingSheet {
   readonly headers=computed(()=>this.activeImport()?.tabs[this.activeImport()!.tab]?.rows[this.activeImport()!.header]??[]);
   readonly importGrid=computed(()=>this.importPreview().grid.slice((this.currentPage()-1)*25,this.currentPage()*25));
   readonly importPreview=computed(()=>this.previewRows(this.activeImport(),this.sheet(),true));
+  readonly importIdentifier=computed(()=>this.identifier()||(this.importMode()==='merge'?'name':''));
+  readonly identifierColumns=computed(()=>this.editableColumns().filter(column=>
+    ['text','number','url','relation'].includes(column.kind)));
+  readonly importErrors=computed(()=>this.importPreview().errors.length+this.reviewedImports().reduce((total,file)=>total+file.errors,0));
+  readonly replaceProtected=computed(()=>this.source().length>0&&['movements','returns','orders'].includes(this.collection()));
+  readonly importPlan=computed(()=>{
+    const preview=this.importPreview(), sheet=this.sheet(), mode=this.importMode(), identifier=this.importIdentifier();
+    const candidates=[...this.reviewedImports().flatMap(file=>file.candidates),...preview.candidates];
+    const existing=this.source(), columns=this.editableColumns();
+    const defaults=this.newValues(false);
+    const fingerprintColumns=columns.filter(column=>
+      !['market','platform','status','importedProfit','importedRoi','importedMargin'].includes(column.key));
+    const fingerprint=(row:Entry)=>JSON.stringify([row.values['platform']??defaults['platform'],
+      row.values['market']??defaults['market'],...fingerprintColumns.map(column=>{
+          const value=row.values[column.key];
+          return hasValue(value)?typeof value==='string'?value.trim():value:null;
+        })]);
+    const identity=identifier?(row:Entry)=>String(row.values[identifier]??'').trim().toLowerCase():fingerprint;
+    try {
+      return {plan:planSheetImport(existing,candidates,mode,this.duplicateAction(),identity,identifier,
+        defaultsKey(sheet.id,''),values=>this.validate(values,columns)),error:''};
+    }catch(error){return {plan:null,error:errorText(error)};}
+  });
+  setImportMode(mode:ImportMode){
+    this.importMode.set(mode);
+    this.duplicateAction.set(mode==='merge'?'update':'skip');
+  }
   private previewRows(state:ImportState|null,sheet:HuntingConfig,manual:boolean){
-    if(!state)return {valid:[],errors:[],warnings:[],grid:[],inferredFee:false};
+    if(!state)return {valid:[],candidates:[],errors:[],warnings:[],grid:[],inferredFee:false};
     const fixes=manual?this.fixes():{};
+    const partial=manual&&this.importMode()!=='replace'&&this.duplicateAction()==='update'&&!!this.importIdentifier();
     const ledger=sheet.template==='courier-remittance'&&state.mapping.includes('order');
     const derive=manual?this.nameFromLinks():state.mapping.some(key=>['supplierUrl','url','competitorUrl'].includes(key));
     const columns=manual?this.editableColumns():fieldsForImport(sheet.columns), missing=columns.filter(column=>column.required&&!state.mapping.includes(column.key)&&!(column.key==='name'&&(derive||this.temporaryNames()||ledger))&&
       !(this.applyImportDefaults()&&hasValue(sheet.defaults[column.key])));
     const grid:ImportGridRow[]=[];
     let inferredFee=false;
-    const valid:Entry[]=[], errors:{line:number; message:string; name:string}[]=[], warnings:string[]=[];
-    if(missing.length)return {valid,errors:[{line:0,message:'Map '+missing.map(column=>column.label).join(', ')+' before importing.',name:''}],warnings,grid,inferredFee};
+    const valid:Entry[]=[], candidates:ImportCandidate[]=[], errors:{line:number; message:string; name:string}[]=[], warnings:string[]=[];
+    if(missing.length&&!partial)return {valid,candidates,errors:[{line:0,message:'Map '+missing.map(column=>column.label).join(', ')+' before importing.',name:''}],warnings,grid,inferredFee};
     const tab=state.tabs[state.tab];
     const priceColumn=state.mapping.indexOf('price');
     const productFields=['name','supplierUrl','url','competitorUrl','cost','price'];
     const hasProductFields=this.collection()==='products'&&state.mapping.some(key=>productFields.includes(key));
     tab.rows.slice(state.header+1).forEach((row,index)=>{
       const mapped=Object.fromEntries(state.mapping.flatMap((key,position)=>key&&row[position]?[[key,row[position]]]:[]));
-      const fields=hasProductFields?productFields:Object.keys(mapped);
-      if(!fields.some(key=>{const cell=mapped[key];return cell&&(cell.link||!cell.formula&&hasValue(cell.value));}))return;
+      const fields=hasProductFields&&!partial?productFields:Object.keys(mapped);
+      if(!fields.some(key=>{
+        const cell=mapped[key];return cell&&(cell.link||!cell.formula&&hasValue(cell.value));
+      }))return;
       const line=index+state.header+2;
       const values=this.newValues(this.applyImportDefaults(),sheet);
+      const explicit=new Set<string>();
       const gridRow:ImportGridRow={line,values};
       grid.push(gridRow);
       const detectedCurrencies=new Set<string>();
       const deriveName=derive&&!hasValue(mapped['name']?.value);
       try {
         const market=worksheetMarket(tab.name);
-        if(market&&!mapped['market']?.value)values['market']=market;
+        if(market&&!mapped['market']?.value){
+          values['market']=market;
+          delete values[defaultsKey(sheet.id,'market')];
+        }
         const currency=manual?this.importCurrency():currencyFor[market];
         if(currency){
           values['currency']=currency;
@@ -276,7 +323,8 @@ export class HuntingSheet {
           if(title){
             const limit=values['platform']==='eBay'?this.store.prefs().titleLimit:title.length;
             values['name']=title.slice(0,limit).trim();
-            if(title.length>limit)values['sourceTitle']=title;
+            explicit.add('name');
+            if(title.length>limit){values['sourceTitle']=title;explicit.add('sourceTitle');}
           }
         }
         for(const [position,target] of state.mapping.entries()){
@@ -305,12 +353,19 @@ export class HuntingSheet {
             // Some worksheets use a link column for either a URL or the product title.
             if(deriveName&&values['name']&&key==='supplierUrl'&&!hasValue(replacement)&&!cell.link&&
               typeof raw==='string'&&!/^(?:[a-z]+:\/\/|www\.)/i.test(raw))continue;
-            values[key]=column.relation?this.importRelation(column,raw):parseSheetValue(column,raw);
+            const value=column.relation?this.importRelation(column,raw):parseSheetValue(column,raw);
+            if(!hasValue(value))continue;
+            values[key]=value;
+            explicit.add(key);
             delete values[defaultsKey(sheet.id,key)];
           }
         }
         for(const column of columns.filter(item=>fixes[line+':'+item.key]!==undefined)){
-          values[column.key]=parseSheetValue(column,fixes[line+':'+column.key]);
+          const raw=fixes[line+':'+column.key];
+          const value=column.relation?this.importRelation(column,raw):parseSheetValue(column,raw);
+          if(!hasValue(value))continue;
+          values[column.key]=value;
+          explicit.add(column.key);
           delete values[defaultsKey(sheet.id,column.key)];
         }
         const explicitCurrency=state.mapping.some((key,position)=>key==='currency'&&hasValue(row[position]?.value))||hasValue(fixes[line+':currency']);
@@ -318,6 +373,7 @@ export class HuntingSheet {
           throw new Error('Currency symbols or codes conflict. Use the same currency for every amount in this row.');
         if(!explicitCurrency&&detectedCurrencies.size){
           values['currency']=[...detectedCurrencies][0];
+          explicit.add('currency');
           delete values[defaultsKey(sheet.id,'currency')];
         }
         this.clearForeignDefaults(values,sheet);
@@ -325,8 +381,16 @@ export class HuntingSheet {
         const delivered=number(values['deliveredCost']);
         const afterTax=number(values['landedWithTax']);
         if(cost!==null&&delivered!==null&&delivered>=cost){
-          if(!hasValue(mapped['shipping']?.value))values['shipping']=delivered-cost;
-          if(afterTax!==null&&afterTax>=delivered&&!hasValue(mapped['tax']?.value))values['tax']=afterTax-delivered;
+          if(!explicit.has('shipping')){
+            values['shipping']=delivered-cost;
+            delete values[defaultsKey(sheet.id,'shipping')];
+            explicit.add('shipping');
+          }
+          if(afterTax!==null&&afterTax>=delivered&&!explicit.has('tax')){
+            values['tax']=afterTax-delivered;
+            delete values[defaultsKey(sheet.id,'tax')];
+            explicit.add('tax');
+          }
         }
         if(gridRow.fee!==undefined)throw new Error('Choose whether Marketplace fee is a percentage or a currency amount.');
         if(!hasValue(values['name'])&&ledger&&values['order'])values['name']='COD · '+enumValue(mapped['order']?.value,'statement line '+line);
@@ -334,10 +398,10 @@ export class HuntingSheet {
           values['name']='Unidentified item · '+tab.name+' · row '+line;
           values['status']='Draft';
         }
-        this.validate(values,columns);
+        if(!partial)this.validate(values,columns);
         if(this.collection()==='returns'&&values['resolution']==='Resolved')
           throw new Error('Import this return as Pending, then resolve it after reviewing the linked order.');
-        if(this.collection()==='orders'&&values['item']&&['Dispatched','Delivered','Returned','Returned to Origin','Refunded'].includes(String(values['status'])))
+        if(this.collection()==='orders'&&values['item']&&['Dispatched','In transit','Delivered','Delayed','Returned','Returned to Origin','Refunded'].includes(String(values['status'])))
           throw new Error('Import as Pending without posting stock. Review the item and update the status after import.');
         const result=this.sheetProfit(values);
         if(result){
@@ -353,13 +417,15 @@ export class HuntingSheet {
             notes.push('Margin '+importedMargin.toFixed(2)+'% in the workbook, '+result.margin.toFixed(2)+'% in TradeLens.');
           if(notes.length)warnings.push('Row '+line+' · '+values['name']+' has a different profit or ROI estimate. '+notes.join(' '));
         }
-        valid.push(createEntry(this.collection(),values));
+        const entry=createEntry(this.collection(),values);
+        valid.push(entry);
+        candidates.push({row:entry,explicit,line,file:state.name});
       } catch(error) {
         gridRow.error=errorText(error);
         errors.push({line,message:gridRow.error,name:enumValue(values['name'])});
       }
     });
-    return {valid,errors,warnings,grid,inferredFee};
+    return {valid,candidates,errors,warnings,grid,inferredFee};
   }
 
   columnWidth(column:SheetColumn) {
@@ -388,7 +454,12 @@ export class HuntingSheet {
     this.rawImport.set(null);
     this.stagedSheet.set(null);
     this.retainedImportColumns.set([]);
-    this.importMode.set('append');
+    this.setImportMode('append');
+    this.identifier.set('');
+    this.importFiles.set([]);
+    this.fileIndex.set(0);
+    this.reviewedImports.set([]);
+    this.applyImportDefaults.set(true);
     this.batchTabs.set([]);
     this.temporaryNames.set(false);
     this.page.set(1);
@@ -819,32 +890,57 @@ export class HuntingSheet {
   }
 
   async loadWorkbook(event:Event) {
-    const input=event.target as HTMLInputElement, file=input.files?.[0];
+    const input=event.target as HTMLInputElement, files=Array.from(input.files??[]);
     input.value='';
-    if(!file||this.spreadsheetBusy())return;
+    if(!files.length||this.spreadsheetBusy()||this.activeImport())return;
     this.cancelImport();
+    this.panel.set('');
     this.spreadsheetBusy.set(true);
     const scope=this.scope();
     try {
-      const tabs=await readHuntingWorkbook(file);
+      const workbooks:ImportFile[]=[];
+      for(const file of files){
+        try{workbooks.push({name:file.name,tabs:await readHuntingWorkbook(file)});}
+        catch(error){throw new Error(file.name+': '+errorText(error));}
+      }
       if(scope!==this.scope())return;
-      const pakistanTab=tabs.findIndex(tab=>tab.rows.slice(0,10).some(row=>{
-        const headers=new Set(row.map(cell=>normalizeHeader(enumValue(cell.value))));
-        return ['productname','researchrank','moqaslisted','demandevidencelink'].every(key=>headers.has(key));
-      }));
-      const active=this.sheet();
-      const matchesPakistanLayout=active.template==='pakistan'&&active.columns.some(column=>column.key==='workbookProductId');
-      if(pakistanTab>=0&&this.moduleId()==='hunting-sheet'&&!matchesPakistanLayout){
-        this.stagedSheet.set(makeSheet('pakistan',crypto.randomUUID(),tabs[pakistanTab].name));
-      }
-      this.rawImport.set({name:file.name,tabs,tab:0,header:0,mapping:[],scope:this.scope()});
-      if(pakistanTab>=0&&this.sheet().template==='pakistan'){
-        this.selectImportTab(pakistanTab);return;
-      }
-      const best=tabs.map(tab=>this.bestHeading(tab).score);
-      this.selectImportTab(best.indexOf(best.reduce((max,score)=>Math.max(max,score),-1)));
-    }catch(error){this.store.notify(error,true);}
+      this.importFiles.set(workbooks);
+      this.openImportFile();
+    }catch(error){this.cancelImport();this.store.notify(error,true);}
     finally{this.spreadsheetBusy.set(false);}
+  }
+  private openImportFile(useCurrentSheet=false){
+    const file=this.importFiles()[this.fileIndex()];
+    if(!file)return;
+    this.retainedImportColumns.set([]);
+    this.batchTabs.set([]);
+    const pakistanTab=file.tabs.findIndex(tab=>tab.rows.slice(0,10).some(row=>{
+      const headers=new Set(row.map(cell=>normalizeHeader(enumValue(cell.value))));
+      return ['productname','researchrank','moqaslisted','demandevidencelink'].every(key=>headers.has(key));
+    }));
+    const active=this.sheet();
+    const matchesPakistanLayout=active.template==='pakistan'&&active.columns.some(column=>column.key==='workbookProductId');
+    if(!useCurrentSheet&&this.importFiles().length===1&&pakistanTab>=0&&this.moduleId()==='hunting-sheet'&&!matchesPakistanLayout){
+      this.stagedSheet.set(makeSheet('pakistan',crypto.randomUUID(),file.tabs[pakistanTab].name));
+    }
+    this.rawImport.set({...file,tab:0,header:0,mapping:[],scope:this.scope()});
+    const best=file.tabs.map(tab=>this.bestHeading(tab).score);
+    this.selectImportTab(pakistanTab>=0?pakistanTab:best.indexOf(best.reduce((max,score)=>Math.max(max,score),-1)));
+  }
+  importIntoCurrentSheet(){
+    this.stagedSheet.set(null);
+    this.openImportFile(true);
+  }
+  reviewNextFile(){
+    if(!this.activeImport()||!this.hasNextFile())return;
+    const preview=this.importPreview();
+    this.reviewedImports.update(files=>[...files,{candidates:preview.candidates,
+      columns:this.mappedImportColumns(),errors:preview.errors.length}]);
+    this.fileIndex.update(index=>index+1);
+    this.openImportFile();
+  }
+  private mappedImportColumns(){
+    return this.retainedImportColumns().filter(column=>this.activeImport()?.mapping.includes(column.key));
   }
   private bestHeading(tab:IncomingTab){
     const columns=this.editableColumns();
@@ -896,7 +992,7 @@ export class HuntingSheet {
   }
   private unmatchedColumns(tab:IncomingTab,header:number,mapping:string[]){
     const extras:SheetColumn[]=[];
-    const used=new Set(this.sheet().columns.map(column=>normalizeHeader(column.label)));
+    const used=new Set(this.allColumns().map(column=>normalizeHeader(column.label)));
     const computedHeaders=new Set(this.sheet().columns.filter(column=>column.kind==='output').map(column=>normalizeHeader(column.label)));
     for(const [index,cell] of (tab.rows[header]??[]).entries()){
       const label=enumValue(cell.value).trim();
@@ -930,16 +1026,18 @@ export class HuntingSheet {
     if(matches.length===1)return matches[0].id;
     throw new Error('Use a valid and unique '+column.label+' ID, name or SKU.');
   }
-  async customFromImport(index:number) {
-    const label=enumValue(this.headers()[index]?.value);
+  customFromImport(index:number) {
+    const label=enumValue(this.headers()[index]?.value).trim();
     if(!label)return;
-    this.editing.set(structuredClone(this.sheet()));
-    const column=this.addCustom(label,'text');
-    try {
-      await this.persistSheet(this.editing()!);
-      if(column)this.mapImport(index,column.key);
-    }catch{}
-    this.editing.set(null);
+    const existing=this.editableColumns().find(column=>normalizeHeader(column.label)===normalizeHeader(label));
+    if(existing&&!this.activeImport()?.mapping.includes(existing.key)){this.mapImport(index,existing.key);return;}
+    if(this.allColumns().some(column=>normalizeHeader(column.label)===normalizeHeader(label))){
+      this.store.notify('This field name already exists. Map to the existing field or leave the column unmapped.',true);
+      return;
+    }
+    const column:SheetColumn={key:'custom_'+crypto.randomUUID(),label,kind:'text'};
+    this.retainedImportColumns.update(columns=>[...columns,column]);
+    this.mapImport(index,column.key);
   }
   fixCell(line:number,key:string,value:Value) {
     this.fixes.update(fixes=>({...fixes,[line+':'+key]:value}));
@@ -995,50 +1093,31 @@ export class HuntingSheet {
     }
   }
   async importWorkbook() {
-    const preview=this.importPreview();
-    if(!this.activeImport()||!preview.valid.length||this.spreadsheetBusy()||this.saving())return;
+    const result=this.importPlan(), mode=this.importMode(), active=this.sheet(), errors=this.importErrors();
+    if(!this.activeImport()||this.hasNextFile()||!result.plan||this.spreadsheetBusy()||this.saving()||this.changes().length||
+      (!this.importPreview().valid.length&&!this.reviewedImports().length))return;
+    if(mode==='replace'&&(errors||this.replaceProtected()||!result.plan.added))return;
+    const existing=this.source();
+    if(mode==='replace'&&!confirm('Replace '+existing.length+' saved records in “'+active.name+'” with '+result.plan.added+
+      ' imported records? This removes the current records from this sheet.'))return;
     this.spreadsheetBusy.set(true);
     try {
-      const columns=this.editableColumns().filter(column=>!['market','platform','status','importedProfit','importedRoi','importedMargin'].includes(column.key));
-      const collection=this.collection();
-      const key=(row:Entry)=>row.collection===collection?JSON.stringify([membership(row),row.values['platform']??this.newValues(false)['platform'],row.values['market']??this.newValues(false)['market'],...columns.map(column=>{
-        const value=row.values[column.key];
-        return hasValue(value)?typeof value==='string'?value.trim():value:null;
-      })]):row.id;
-      const mode=this.importMode();
-      const valid=[...new Map(preview.valid.map(row=>[key(row),row])).values()];
-      const active=this.sheet();
-      const importedColumns=this.retainedImportColumns().filter(column=>this.activeImport()?.mapping.includes(column.key));
+      const imported=[...this.stagedColumns().values(),...this.mappedImportColumns()];
+      const columns=[...active.columns,...imported.filter(column=>!active.columns.some(item=>item.key===column.key))];
       const staged=!!this.stagedSheet();
-      const layout=this.allColumns().filter(column=>!this.retainedImportColumns().some(item=>item.key===column.key)||importedColumns.some(item=>item.key===column.key));
-      const settings:Parameters<Workspace['settings']>[0]|undefined=importedColumns.length||staged||layout.length!==active.columns.length?current=>({
-        huntingSheets:[...current.huntingSheets.filter(item=>item.id!==active.id),{...active,columns:layout}],
+      const settings:Parameters<Workspace['settings']>[0]|undefined=imported.length||staged?current=>({
+        huntingSheets:[...current.huntingSheets.filter(item=>item.id!==active.id),{...active,columns}],
         ...(staged?this.activeChange(current,active.id):{}),
       }):undefined;
-      let saved=0;
-      if(mode==='append'&&!settings)saved=await this.store.importSpreadsheet(preview.valid,key);
-      else {
-        if(mode==='replace'&&preview.errors.length)throw new Error('Correct all errors before replacing the sheet.');
-        if(mode!=='append'&&!confirm(mode==='replace'?'Replace the records in '+active.name+' with this workbook?':'Merge matching records into '+active.name+'?'))return;
-        const existing=this.source();
-        const signatures=new Set(existing.map(key));
-        const identity=(row:Entry)=>enumValue(row.values['sku']||row.values['name']).trim().toLowerCase();
-        const incomingIds=new Set<string>();
-        const rows=mode==='merge'?valid.map(row=>{
-          const id=identity(row), matches=existing.filter(candidate=>identity(candidate)===id);
-          if(incomingIds.has(id)||matches.length>1)throw new Error('Multiple rows share the same SKU or reference. Correct them before merging.');
-          incomingIds.add(id);
-          if(!matches.length)return row;
-          const incoming=Object.fromEntries(Object.entries(row.values).filter(([field,value])=>
-            field!=='status'&&value!==null&&this.activeImport()?.mapping.includes(field)));
-          const values={...matches[0].values,...incoming};
-          for(const field of Object.keys(incoming))delete values[defaultsKey(active.id,field)];
-          return {...matches[0],values};
-        }):mode==='replace'?valid:valid.filter(row=>!signatures.has(key(row)));
-        await this.store.updateHuntingSheet(settings,rows,mode==='replace'?existing:[]);
-        saved=rows.length;
-      }
-      this.store.notify((saved?saved+' imported, ':'No records added. ')+(preview.valid.length-saved)+' duplicates skipped.'+(preview.errors.length?' '+preview.errors.length+' invalid rows skipped.':''));
+      const existingIds=new Set(existing.map(row=>row.id));
+      let position=mode==='replace'?0:existing.reduce((max,row)=>Math.max(max,number(row.values['sheetImportPosition'])??0),0);
+      const rows=result.plan.rows.map(row=>existingIds.has(row.id)?row:
+        {...row,values:{...row.values,sheetImportPosition:++position}});
+      if(rows.length)await this.store.updateHuntingSheet(settings,rows,mode==='replace'?existing:[],
+        {collection:this.collection(),sheet:active.id,existing,layout:active});
+      const {added,updated,skipped}=result.plan;
+      this.store.notify((added?added+' imported, ':updated?'':'No records added. ')+(updated?updated+' updated, ':'')+
+        skipped+' duplicates skipped.'+(errors?' '+errors+' invalid rows skipped.':''));
       this.cancelImport();
       if(active.template==='pakistan'){this.query.set('');this.page.set(1);}
     }catch(error){this.store.notify(error,true);}

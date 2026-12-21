@@ -177,7 +177,6 @@ test('confirmed merge and replacement stay in their selected sheet',async({page}
   const original=await page.getByRole('link',{name:'Open product',exact:true}).getAttribute('href');
   await upload('Product name,Sale price\nStable item,3000\n');
   await field(page,'Import mode').selectOption('merge');
-  page.once('dialog',dialog=>dialog.accept());
   await button(page,'Import products').click();
   await expect(field(page,'Sale price')).toHaveValue('3000');
   await expect(field(page,'Source price')).toHaveValue('1000');

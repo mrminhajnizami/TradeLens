@@ -6,14 +6,14 @@
 </div>
 <section class="surface record-card hunting-sheet">
   <div class="card-heading record-toolbar">
-    <select class="control" aria-label="Current sheet" [ngModel]="sheet().id" (ngModelChange)="selectSheet($event)" [disabled]="!store.ready()||saving()||spreadsheetBusy()||!!stagedSheet()">
+    <select class="control" aria-label="Current sheet" [ngModel]="sheet().id" (ngModelChange)="selectSheet($event)" [disabled]="!store.ready()||saving()||spreadsheetBusy()||!!activeImport()">
       @for(item of sheetList();track item.id){@if(!item.archived){<option [value]="item.id">{{item.name}}</option>}}
     </select>
     <label class="search-control"><lucide-icon name="search" size="17"></lucide-icon><input class="control" type="search" aria-label="Find products" placeholder="Find records…" [ngModel]="query()" (ngModelChange)="query.set($event);page.set(1)"></label>
     <button class="button" type="button" (click)="add()" [disabled]="!store.ready()||offlineDraftsReady()!==scope()||saving()"><lucide-icon name="plus" size="17"></lucide-icon> Add row</button>
     <button class="button primary" type="button" (click)="save(changes())" [disabled]="!changes().length||saving()">{{saving()?'Saving…':'Save changes'}}</button>
     <label class="button attach-button"><lucide-icon name="upload" size="16"></lucide-icon> Import
-      <input class="sr-only" type="file" aria-label="Import Excel" accept=".xlsx,.xls,.csv" (change)="loadWorkbook($event)" [disabled]="!store.ready()||spreadsheetBusy()||saving()">
+      <input class="sr-only" type="file" multiple aria-label="Import Excel" accept=".xlsx,.xls,.csv" (change)="loadWorkbook($event)" [disabled]="!store.ready()||spreadsheetBusy()||saving()||!!activeImport()">
     </label>
     <button class="button" type="button" (click)="togglePanel('export')" [attr.aria-expanded]="panel()==='export'">Export</button>
     <button class="button" type="button" (click)="togglePanel('sheets')" [attr.aria-expanded]="panel()==='sheets'">New sheet</button>
@@ -230,7 +230,11 @@
     @let preview=importPreview();
     <section class="subpanel hunting-settings" aria-labelledby="hunting-import-title">
       <h2 id="hunting-import-title">Excel import preview</h2>
-      @if(stagedSheet();as target){<p>Import will create a new sheet named <strong>{{target.name}}</strong> in the Pakistan workbook format.</p>}
+      @if(stagedSheet();as target){
+        <p>Import will create a new sheet named <strong>{{target.name}}</strong> in the Pakistan workbook format.</p>
+        <button class="button" type="button" (click)="importIntoCurrentSheet()">Import into the existing sheet instead</button>
+      }@else{<p>Import into <strong>{{sheet().name}}</strong></p>}
+      @if(importFiles().length>1){<p role="status">File {{fileIndex()+1}} of {{importFiles().length}}. The files are saved together after review.</p>}
       <div class="inline-actions">
         <strong>{{workbook.name}}</strong>
         <label>Worksheet <select class="control" aria-label="Worksheet" [ngModel]="workbook.tab" (ngModelChange)="selectImportTab($event)">@for(tab of workbook.tabs;track $index){<option [ngValue]="$index">{{tab.name}}</option>}</select></label>
@@ -243,7 +247,7 @@
         </label>
       </div>
       <label><input type="checkbox" [(ngModel)]="temporaryNames"> Use temporary draft names for unidentified rows</label>
-      @if(workbook.tabs.length>1){
+      @if(workbook.tabs.length>1&&importFiles().length===1){
         <details><summary>Import worksheets into separate sheets</summary>
           <p>Choose the worksheets to import. A separate sheet is created for each selection, including any sheet with zero valid rows.</p>
           <div class="inline-actions">
@@ -300,7 +304,7 @@
         </div>
       </details>
       <p>{{preview.valid.length}} valid {{preview.valid.length===1?'row':'rows'}} · {{preview.errors.length}} with errors</p>
-      @if(preview.grid.length){<p>Review the uploaded values in the grid below. Select import to save the valid rows.</p>}
+      @if(preview.grid.length){<p>Review the uploaded values in the grid below.</p>}
       @if(preview.warnings.length){
         <details open><summary>{{preview.warnings.length}} financial discrepancies</summary><ul>@for(warning of preview.warnings;track $index){<li>{{warning}}</li>}</ul></details>
       }
@@ -323,14 +327,40 @@
         <button class="button" type="button" (click)="downloadErrors()">Download error report</button>
       }
       <div class="inline-actions">
-        <select class="control" aria-label="Import mode" [(ngModel)]="importMode">
-          <option value="append">Append new rows</option>
-          @if(!['movements','returns','orders'].includes(collection())){
-            <option value="merge">Merge by SKU or reference</option>
-            <option value="replace">Replace rows in this sheet</option>
-          }
+        <select class="control" aria-label="Import mode" [ngModel]="importMode()" (ngModelChange)="setImportMode($event)">
+          <option value="append">Append records</option>
+          <option value="merge">Merge records</option>
+          <option value="replace" [disabled]="replaceProtected()">Replace records</option>
         </select>
-        <button class="button primary" type="button" (click)="importWorkbook()" [disabled]="!preview.valid.length||spreadsheetBusy()||saving()">{{preview.errors.length?'Import valid rows':'Import products'}}</button>
+        <label class="field">Match records by
+          <select class="control" aria-label="Match records by" [ngModel]="importIdentifier()" (ngModelChange)="identifier.set($event)">
+            @if(importMode()!=='merge'){<option value="">Exact row match</option>}
+            @for(column of identifierColumns();track column.key){<option [value]="column.key">{{column.label}}</option>}
+          </select>
+        </label>
+        <label class="field">Duplicates
+          <select class="control" aria-label="Duplicates" [(ngModel)]="duplicateAction">
+            <option value="skip">Skip</option><option value="update">Update</option><option value="keep">Keep both</option>
+          </select>
+        </label>
+      </div>
+      @if(replaceProtected()){<p class="muted">Saved orders, returns, and stock movements are protected from bulk replacement.</p>}
+      @if(changes().length){<p class="muted">Save or discard your row edits before importing.</p>}
+      @if(importPlan();as outcome){
+        @if(outcome.plan;as plan){
+          <p role="status" aria-label="Import record counts">{{plan.added}} to add · {{plan.updated}} to update · {{plan.duplicates}} duplicates found · {{plan.skipped}} to skip@if(importMode()==='replace'){ · {{source().length}} to remove}</p>
+        }@else{<p class="form-error" role="alert">{{outcome.error}}</p>}
+      }
+      <div class="inline-actions">
+        @if(hasNextFile()){
+          <button class="button primary" type="button" (click)="reviewNextFile()"
+            [disabled]="!preview.valid.length||!!importPlan().error||spreadsheetBusy()||saving()||
+              (importMode()==='replace'&&!!importErrors())">Review next file</button>
+        }@else{
+          <button class="button primary" type="button" (click)="importWorkbook()" [disabled]="!(preview.valid.length||fileIndex())||!!importPlan().error||
+            spreadsheetBusy()||saving()||!!changes().length||
+            (importMode()==='replace'&&(!!importErrors()||replaceProtected()||!importPlan().plan?.added))">{{importFiles().length>1?'Import files':preview.errors.length?'Import valid rows':'Import products'}}</button>
+        }
         <button class="button" type="button" (click)="cancelImport()" [disabled]="spreadsheetBusy()">Cancel import</button>
       </div>
     </section>

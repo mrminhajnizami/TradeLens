@@ -98,6 +98,7 @@ test('copies named sheet structure or rows explicitly and keeps zero-valued over
   await button(page,'New sheet').click();
   await field(page,'Sheet name').fill('Copy with rows');
   await button(page,'Duplicate with records').click();
+  await expect(field(page,'Current sheet').locator('option:checked')).toHaveText('Copy with rows');
   await expect(field(page,'Product name')).toHaveCount(2);
   await page.reload();
   await expect(field(page,'Current sheet').locator('option:checked')).toHaveText('Copy with rows');

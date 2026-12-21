@@ -16,6 +16,7 @@ import { courierPerformance, courierQuote, remittanceMetrics } from './courier';
 import { CourierDashboard } from './courier-dashboard';
 import { moduleTemplates, sheetModules } from './sheet-modules';
 import { planSheetImport, type DuplicateAction, type ImportCandidate, type ImportMode } from './hunting-import';
+import { suggestDropdownOption } from './dropdown-import';
 const moduleTemplateIds=new Set(sheetModules.flatMap(module=>moduleTemplates(module.id).map(template=>template.id)));
 const effectCollections=['orders','movements','returns','advertising','courier-records'];
 
@@ -24,8 +25,9 @@ type FeeUnit=''|'amount'|'percent';
 interface ImportGridRow {line:number; values:Values; error?:string; fee?:Value;}
 interface ImportFile {name:string; tabs:IncomingTab[];}
 interface ImportState extends ImportFile {tab:number; header:number; mapping:string[]; scope:string;}
-interface ReviewedImport {candidates:ImportCandidate[]; columns:SheetColumn[]; errors:number; warnings:number; total:number;}
-interface DropdownIssue {key:string; column:SheetColumn; label:string; count:number; defaultValue?:string;}
+interface ReviewedImport {file:string; candidates:ImportCandidate[]; columns:SheetColumn[]; errors:number; warnings:number; total:number;
+  corrections:{key:string; field:string; source:string; resolution:string; count:number}[];}
+interface DropdownIssue {key:string; column:SheetColumn; label:string; count:number; defaultValue?:string; suggestion?:string;}
 type DropdownAction={kind:'value';value:string}|{kind:'skip'|'default'|'preserve'};
 const importFieldTypes:SheetKind[]=['text','number','percentage','currency','date','checkbox','url'];
 const errorText=(error:unknown)=>error && typeof error==='object'&&'message' in error?String(error.message):String(error);
@@ -308,6 +310,14 @@ export class HuntingSheet {
     }
     return [...issues.values()];
   });
+  readonly pendingDropdownSuggestions=computed(()=>this.dropdownIssues().filter(issue=>issue.suggestion&&!this.dropdownActions()[issue.key]));
+  readonly dropdownCorrectionCount=computed(()=>this.dropdownIssues().reduce((total,issue)=>
+    total+(this.dropdownActions()[issue.key]?issue.count:0),0));
+  readonly remappableDropdownColumns=computed(()=>{
+    const mapped=this.activeImport()?.mapping??[];
+    return [...new Map(this.importPreview().issues.filter(issue=>mapped.includes(issue.column.key))
+      .map(issue=>[issue.column.key,issue.column] as const)).values()];
+  });
   readonly reviewedCounts=computed(()=>this.reviewedImports().reduce((sum,item)=>({
     rows:sum.rows+item.total,valid:sum.valid+item.candidates.length,warnings:sum.warnings+item.warnings,
   }),{rows:0,valid:0,warnings:0}));
@@ -349,17 +359,10 @@ export class HuntingSheet {
     const actions=this.dropdownActions();
     const template=sheetTemplate(sheet.template);
     const preserve=(column:SheetColumn,kind:'value'|'formula',value:Value,values:Values,explicit:Set<string>)=>{
-      const key='custom_import_'+kind+'_'+column.key;
-      const existing=sheet.columns.find(item=>item.key===key);
-      if(!existing&&!extraColumns.has(key)){
-        const base=kind==='value'?'Original '+column.label:'Original formula for '+column.label;
-        let label=base,suffix=2;
-        const labels=[...sheet.columns,...extraColumns.values()].map(item=>normalizeHeader(item.label));
-        while(labels.includes(normalizeHeader(label)))label=base+' ('+suffix+++')';
-        extraColumns.set(key,{key,label,kind:'text',hidden:kind==='formula'});
-      }
-      values[key]=value;
-      explicit.add(key);
+      const original=this.originalImportColumn(column,kind,[...sheet.columns,...extraColumns.values()]);
+      if(!sheet.columns.some(item=>item.key===original.key))extraColumns.set(original.key,original);
+      values[original.key]=value;
+      explicit.add(original.key);
     };
     const partial=manual&&this.importMode()!=='replace'&&this.duplicateAction()==='update'&&!!this.importIdentifier();
     const ledger=sheet.template==='courier-remittance'&&state.mapping.includes('order');
@@ -367,6 +370,8 @@ export class HuntingSheet {
     const columns=manual?this.editableColumns():fieldsForImport(sheet.columns), missing=columns.filter(column=>column.required&&!state.mapping.includes(column.key)&&!(column.key==='name'&&(derive||this.temporaryNames()||ledger))&&
       !(this.applyImportDefaults()&&hasValue(sheet.defaults[column.key])));
     const grid:ImportGridRow[]=[];
+    const fieldPositions=new Map(state.mapping.map((key,index)=>[key,index]));
+    const dropdownColumns=columns.filter(column=>column.kind==='dropdown');
     let inferredFee=false;
     const valid:Entry[]=[], candidates:ImportCandidate[]=[], errors:{line:number; message:string; name:string}[]=[], warnings:string[]=[];
     const tab=state.tabs[state.tab];
@@ -398,7 +403,9 @@ export class HuntingSheet {
         const inherited=sheet.defaults[column.key];
         const safeDefault=column.key==='status'&&template.collection==='products'?'Draft':null;
         const defaultValue=inherited!=='Approved'?matchingOption(column,inherited)??(safeDefault??undefined):safeDefault??undefined;
-        issues.set(key,{key,column,label:previous?.label??label,count:(previous?.count??0)+1,defaultValue});
+        const suggestion=previous?previous.suggestion:suggestDropdownOption(raw,column.options??[],
+          /risk|fragility|complexity|saturation|seasonal dependency/i.test(column.label));
+        issues.set(key,{key,column,label:previous?.label??label,count:(previous?.count??0)+1,defaultValue,suggestion});
         const action=actions[key];
         if(action?.kind==='value'&&matchingOption(column,action.value)){
           preserve(column,'value',raw,values,explicit);
@@ -421,6 +428,19 @@ export class HuntingSheet {
         unresolved.push(column.label+' (“'+label+'”)');
         return null;
       };
+      // Check every dropdown first so a malformed URL, number or relation cannot hide other corrections in this row.
+      const dropdownValues=new Map<string,Value>();
+      for(const column of dropdownColumns){
+        const position=fieldPositions.get(column.key);
+        const source=position===undefined?null:row[position]?.value??null;
+        const override=fixes[line+':'+column.key];
+        if(override!==undefined&&matchingOption(column,override)&&hasValue(source)&&!matchingOption(column,source)){
+          preserve(column,'value',source,values,explicit);
+          warnings.push('Row '+line+' · '+column.label+' was corrected individually. Original value retained.');
+        }
+        dropdownValues.set(column.key,readValue(column,override??source));
+      }
+      const dropdownErrors=unresolved.length?'Map unsupported values: '+unresolved.join(', ')+'.':'';
       const gridRow:ImportGridRow={line,values};
       grid.push(gridRow);
       const detectedCurrencies=new Set<string>();
@@ -478,7 +498,7 @@ export class HuntingSheet {
             // Some worksheets use a link column for either a URL or the product title.
             if(deriveName&&values['name']&&key==='supplierUrl'&&!hasValue(replacement)&&!cell.link&&
               typeof raw==='string'&&!/^(?:[a-z]+:\/\/|www\.)/i.test(raw))continue;
-            const corrected=readValue(column,raw);
+            const corrected=column.kind==='dropdown'?dropdownValues.get(column.key)??null:raw;
             const value=column.relation?this.importRelation(column,corrected):parseSheetValue(column,corrected);
             if(!hasValue(value))continue;
             values[key]=value;
@@ -492,7 +512,7 @@ export class HuntingSheet {
         }
         for(const column of columns.filter(item=>!state.mapping.includes(item.key)&&fixes[line+':'+item.key]!==undefined)){
           const raw=fixes[line+':'+column.key];
-          const corrected=readValue(column,raw);
+          const corrected=column.kind==='dropdown'?dropdownValues.get(column.key)??null:raw;
           const value=column.relation?this.importRelation(column,corrected):parseSheetValue(column,corrected);
           if(!hasValue(value))continue;
           values[column.key]=value;
@@ -523,7 +543,7 @@ export class HuntingSheet {
             explicit.add('tax');
           }
         }
-        if(unresolved.length)throw new Error('Map unsupported values: '+unresolved.join(', ')+'.');
+        if(dropdownErrors)throw new Error(dropdownErrors);
         if(gridRow.fee!==undefined)throw new Error('Choose whether Marketplace fee is a percentage or a currency amount.');
         if(!hasValue(values['name'])&&ledger&&values['order'])values['name']='COD · '+enumValue(mapped['order']?.value,'statement line '+line);
         if(!hasValue(values['name'])&&this.temporaryNames()){
@@ -557,7 +577,8 @@ export class HuntingSheet {
         valid.push(entry);
         candidates.push({row:entry,explicit,line,file:state.name});
       } catch(error) {
-        gridRow.error=errorText(error);
+        const message=errorText(error);
+        gridRow.error=dropdownErrors&&message!==dropdownErrors?message+' '+dropdownErrors:message;
         errors.push({line,message:gridRow.error,name:enumValue(values['name'])});
       }
     });
@@ -1140,6 +1161,43 @@ export class HuntingSheet {
     const action=this.dropdownActions()[key];
     return action?.kind==='value'?'value:'+action.value:action?.kind??'';
   }
+  applyDropdownSuggestions(){
+    const pending=this.pendingDropdownSuggestions();
+    if(!pending.length)return;
+    this.dropdownActions.update(actions=>{
+      const next={...actions};
+      for(const issue of pending)if(issue.suggestion)next[issue.key]={kind:'value',value:issue.suggestion};
+      return next;
+    });
+  }
+  dropdownResolution(issue:DropdownIssue){
+    const action=this.dropdownActions()[issue.key];
+    switch(action?.kind){
+      case 'value':return action.value;
+      case 'default':return issue.defaultValue??'';
+      case 'preserve':return 'Keep as notes';
+      case 'skip':return 'Skip this value';
+      default:return '';
+    }
+  }
+  private originalImportColumn(column:SheetColumn,kind:'value'|'formula',columns:SheetColumn[]):SheetColumn {
+    const key='custom_import_'+kind+'_'+column.key;
+    const existing=columns.find(item=>item.key===key);
+    if(existing)return existing;
+    const base=kind==='value'?'Original '+column.label:'Original formula for '+column.label;
+    let label=base,suffix=2;
+    const labels=new Set(columns.map(item=>normalizeHeader(item.label)));
+    while(labels.has(normalizeHeader(label)))label=base+' ('+suffix+++')';
+    return {key,label,kind:kind==='value'?'notes':'text',hidden:kind==='formula'};
+  }
+  keepDropdownColumnAsText(column:SheetColumn){
+    const index=this.activeImport()?.mapping.indexOf(column.key)??-1;
+    if(index<0)return;
+    const original=this.originalImportColumn(column,'value',this.allColumns());
+    if(!this.allColumns().some(item=>item.key===original.key))
+      this.retainedImportColumns.update(columns=>[...columns,{...original,kind:'text'}]);
+    this.mapImport(index,original.key);
+  }
   async backupBeforeReplace(){
     try{
       if(this.store.mode()==='cloud')await this.store.refresh();
@@ -1150,8 +1208,12 @@ export class HuntingSheet {
   reviewNextFile(){
     if(!this.activeImport()||!this.hasNextFile())return;
     const preview=this.importPreview();
-    this.reviewedImports.update(files=>[...files,{candidates:preview.candidates,
-      columns:[...this.mappedImportColumns(),...preview.extraColumns],errors:preview.errors.length,warnings:preview.warnings.length,total:preview.total}]);
+    const corrections=preview.issues.flatMap(issue=>{
+      const resolution=this.dropdownResolution(issue);
+      return resolution?[{key:issue.key,field:issue.column.label,source:issue.label,resolution,count:issue.count}]:[];
+    });
+    this.reviewedImports.update(files=>[...files,{file:this.activeImport()!.name,candidates:preview.candidates,
+      columns:[...this.mappedImportColumns(),...preview.extraColumns],errors:preview.errors.length,warnings:preview.warnings.length,total:preview.total,corrections}]);
     this.fileIndex.update(index=>index+1);
     this.openImportFile();
   }

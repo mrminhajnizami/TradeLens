@@ -344,20 +344,43 @@
       @if(dropdownIssues().length){
         <section aria-label="Bulk dropdown value mapping">
           <h3>Bulk dropdown value mapping</h3>
-          <p>Choose how to handle each source value. The choice applies to every matching row in the import.</p>
+          <p>Review the original text and the proposed value for each group. Applying suggestions changes the preview. Nothing is saved until you import.</p>
+          @if(pendingDropdownSuggestions().length){
+            <button class="button primary" type="button" (click)="applyDropdownSuggestions()">Apply all suggested corrections</button>
+          }
+          <p role="status" aria-label="Dropdown correction summary">{{dropdownCorrectionCount()}} dropdown values ready with your selected corrections.</p>
+          @if(remappableDropdownColumns().length){
+            <div class="inline-actions">
+              @for(column of remappableDropdownColumns();track column.key){
+                <button class="button compact" type="button" (click)="keepDropdownColumnAsText(column)">Keep {{column.label}} column as text</button>
+              }
+            </div>
+          }
           <div class="form-grid">
             @for(issue of dropdownIssues();track issue.key){
               <label class="field"><span>{{issue.column.label}} · “{{issue.label}}” · {{issue.count}} {{issue.count===1?'row':'rows'}}</span>
                 <select class="control" [attr.aria-label]="'Map value '+issue.label+' for '+issue.column.label" [ngModel]="dropdownSelection(issue.key)" (ngModelChange)="setDropdownAction(issue.key,$event)">
                   <option value="">Choose a resolution</option>
-                  @for(option of issue.column.options;track option){<option [value]="'value:'+option">Map to {{option}}</option>}
+                  @for(option of issue.column.options;track option){<option [value]="'value:'+option">{{issue.suggestion===option?'Use suggested value: ':'Map to '}}{{option}}</option>}
                   @if(issue.defaultValue){<option value="default">Use default ({{issue.defaultValue}})</option>}
-                  @if(!issue.column.required){<option value="preserve">Preserve in original-value text field</option><option value="skip">Skip this optional value</option>}
+                  @if(!issue.column.required){<option value="preserve">Keep original in notes</option><option value="skip">Skip this optional value</option>}
                 </select>
+                @if(dropdownResolution(issue);as resolution){<small>Preview → {{resolution}}</small>}
+                @else if(issue.suggestion){<small>Suggested → {{issue.suggestion}} · awaiting review</small>}
+                @else{<small>Choose a resolution for this value.</small>}
               </label>
             }
           </div>
         </section>
+      }
+      @for(review of reviewedImports();track $index){
+        @if(review.corrections.length){
+          <details><summary>Reviewed corrections · {{review.file}}</summary>
+            <ul>@for(item of review.corrections;track item.key){
+              <li>{{item.field}} · “{{item.source}}” → {{item.resolution}} · {{item.count}} {{item.count===1?'row':'rows'}}</li>
+            }</ul>
+          </details>
+        }
       }
       <p>{{preview.valid.length}} valid {{preview.valid.length===1?'row':'rows'}} · {{preview.errors.length}} with errors</p>
       <p aria-label="Import validation totals">{{reviewedCounts().rows+preview.total}} total rows · {{reviewedCounts().valid+preview.valid.length}} valid · {{invalidImportRows()}} invalid · {{reviewedCounts().warnings+preview.warnings.length}} warnings</p>

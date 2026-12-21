@@ -1,6 +1,8 @@
 import { moduleTemplates, pakistanTemplate, sheetModules } from './sheet-modules';
 import { currencies, markets, platforms, statuses, type Entry, type Value, type Values } from './model';
 import { productCostColumns, productCriteria } from './product-selection';
+import { normalizedOption } from './dropdown-import';
+export { normalizedOption } from './dropdown-import';
 
 export type SheetKind='text'|'number'|'currency'|'percentage'|'url'|'date'|'dropdown'|'checkbox'|'notes'|'output'|'relation';
 export interface SheetColumn {
@@ -138,7 +140,6 @@ export function externalUrl(value:Value|undefined) {
   } catch {return null;}
 }
 
-export const normalizedOption=(value:Value)=>String(value??'').trim().replace(/\s+/g,' ').toLowerCase();
 export function matchingOption(column:SheetColumn,value:Value) {
   return column.options?.find(option=>normalizedOption(option)===normalizedOption(value));
 }

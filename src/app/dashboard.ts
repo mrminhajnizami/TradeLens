@@ -5,6 +5,7 @@ import { LucideAngularModule } from 'lucide-angular';
 import { Plot, type Series } from './chart';
 import { Workspace } from './workspace';
 import { amount, dateOnly, enumValue, flags, markets, number, statuses, type Entry, type Value } from './model';
+import { financialPeriod, stockMetrics } from './operations';
 import { profit } from './finance';
 import { monthlySales, qualityLabel } from './decision';
 
@@ -129,6 +130,51 @@ export class Dashboard {
       {label:'Registered Suppliers',icon:'users',style:'teal',value:String(currentSuppliers.length),delta:change(currentSuppliers.length,previousSuppliers.length),unit:'%'},
     ];
   });
+  readonly operationProduct=signal('');
+  readonly operationStore=signal('');
+  readonly operationMarket=signal('');
+  readonly operationStores=computed(()=>this.store.entries('clients'));
+  readonly operationSummary=computed(()=>{
+    const product=this.operationProduct(), client=this.operationStore(), market=this.operationMarket();
+    const days=periods[this.dateRange()];
+    const scope={product,client,market,start:days?dateOnly(new Date(Date.now()-(days-1)*86_400_000)):'',date:days?dateOnly():''};
+    const rows=['orders','returns','expenses','inventory','movements','clients'].flatMap(collection=>this.store.entries(collection));
+    const products=new Map(this.products().map(row=>[row.id,row.values]));
+    const match=(row:Entry)=>{
+      const related=products.get(String(row.values['product']));
+      return (!product||row.values['product']===product)&&
+        (!client||(row.values['client']??related?.['client'])===client)&&(!market||(row.values['market']??related?.['market'])===market);
+    };
+    const ads=this.store.entries('advertising').filter(row=>{
+      const date=enumValue(row.values['date'],row.created).slice(0,10);
+      return match(row)&&(!days||date>=scope.start&&date<=scope.date);
+    });
+    const stock=this.store.entries('inventory').filter(match);
+    const currencies=[...new Set([...rows.filter(row=>['orders','expenses','returns'].includes(row.collection)&&match(row)),...ads,...stock]
+      .map(row=>enumValue(row.values['currency'])).filter(Boolean))];
+    return currencies.sort().map(currency=>{
+      const finance=financialPeriod({...scope,currency},rows)!;
+      const matchingStock=stock.filter(row=>row.values['currency']===currency);
+      const levels=matchingStock.map(row=>stockMetrics(row,this.store.entries('movements'),this.store.stock(row.id)));
+      const inventoryValue=levels.some(level=>level.stockValue===null)?null:levels.reduce((total,level)=>total+(level.stockValue??0),0);
+      const lowStock=matchingStock.filter((row,index)=>{
+        const threshold=number(row.values['reorder']), available=levels[index].availableStock;
+        return threshold!==null&&available!==null&&available<=threshold;
+      }).length;
+      const matchingAds=ads.filter(row=>row.values['currency']===currency);
+      const completeSpend=matchingAds.every(row=>number(row.values['spend'])!==null);
+      const spend=completeSpend?matchingAds.reduce((sum,row)=>sum+(number(row.values['spend'])??0),0):null;
+      const roas=spend&&matchingAds.every(row=>number(row.values['revenue'])!==null)?
+        matchingAds.reduce((sum,row)=>sum+(number(row.values['revenue'])??0),0)/spend:null;
+      return {currency,finance,inventoryValue,lowStock,spend,roas};
+    });
+  });
+  readonly operatingChart=computed(()=>{
+    const entry=this.operationSummary()[0];
+    if(this.operationSummary().length!==1||!entry||entry.finance.netRevenue===null||entry.finance.netProfit===null)return null;
+    return {labels:['Net revenue','Net profit','Cash received'],series:[{label:entry.currency,data:[entry.finance.netRevenue,entry.finance.netProfit,entry.finance.cashIn],color:'#009d8e'}],
+      summary:entry.currency+' net revenue '+entry.finance.netRevenue+', net profit '+entry.finance.netProfit+', cash received '+entry.finance.cashIn};
+  });
   readonly filtered = computed(() => {
     const search = this.search().trim().toLowerCase();
     const {key,asc} = this.sort();
@@ -162,7 +208,7 @@ export class Dashboard {
   exitDemo() {void this.store.setDemo(false).catch(error=>this.store.notify(error,true));}
   label(row:Entry) {return enumValue(row.values['name'],'Untitled product');}
   net(row:Entry) {return profit(row.values);}
-  points(row:Entry) {return this.decisions().get(row.id)?.quality.value;}
+  points(row:Entry) {const quality=this.decisions().get(row.id)?.quality;return quality?.coverage===100?quality.value:null;}
   step(direction:number) {this.page.update(previous => previous + direction);}
   private sortValue(row:Entry,key:string) {
     if (key==='created') return row.created;

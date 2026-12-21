@@ -315,7 +315,7 @@ export class Analysis {
       const cost=number(values['cost']),shipping=number(values['shipping']);
       return cost!=null&&shipping!=null?amount(new Decimal(cost).plus(shipping).toNumber(),values['currency']):'Not evaluated';
     }
-    if(key==='score')return qualityLabel(this.assess(row).quality);
+    if(key==='score'){const assessment=this.assess(row);return qualityLabel(assessment.quality,assessment.complete);}
     if(key==='completeness')return this.assess(row).completeness+'%';
     if(key==='costing')return this.costingText(this.assess(row));
     if(key==='verdict')return this.assess(row).verdict;

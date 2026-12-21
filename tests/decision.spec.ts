@@ -42,7 +42,7 @@ test('dashboard counts drafts as hunted, scales activity, and distinguishes zero
   await expect(page.getByRole('heading',{name:'Products Hunted'}).locator('..')).toContainText('3');
   await expect(page.getByText(/1 undergoing research · 1 fully researched/)).toBeVisible();
   const draft=page.getByRole('row',{name:/Travel pouch/});
-  await expect(draft).toContainText('100 provisional · 25% covered');
+  await expect(draft).toContainText('Provisional · 25% covered');
   await expect(draft).toContainText('Preliminary');
   await expect(draft.getByRole('cell',{name:'—',exact:true})).toBeVisible();
   await expect(page.getByRole('row',{name:/Zero sales/}).getByRole('cell',{name:'0',exact:true})).toBeVisible();

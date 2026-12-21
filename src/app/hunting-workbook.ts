@@ -9,32 +9,39 @@ export interface IncomingTab {name:string; rows:IncomingCell[][];}
 export const emptyCell:IncomingCell={value:null};
 export const normalizeHeader=(text:string)=>text.toLowerCase().replace(/[^a-z0-9]/g,'');
 const labels:Record<string,string[]>={
-  name:['name','product name','item name','item','title','product title','supplier name','competitor name'],
+  name:['reference','name','product name','item name','item','title','product title','supplier name','competitor name'],
+  product:['product id','product sku','linked product'], supplier:['supplier id','supplier name'], order:['order id','linked order'],
   supplierUrl:['source link','supplier link','supplier url','source url','sourcing link','aliexpress link','catch link','dsz link'],
   url:['ebay link','ebay url','product link','product url','listing link','listing url','marketplace url','marketplace link','shopify product link','amazon link','website','ebay seller link','ebay competitor link'],
   competitorUrl:['competitor link','competitor store link','competitor url'],
-  cost:['source price','cost price','supplier cost','unit cost','source cost','purchase price','sourcing price','ali express price','catch price','dsz price'],
+  cost:['source price','cost price','supplier cost','unit cost','source cost','purchase price','sourcing price','source price per unit','product cost','buying price','ali express price','catch price','dsz price'],
   sales:['monthly sales','monthly units sold','units sold per month'],
   last30:['30 day sales','units sold last 30 days','sales last 30 days'],
   soldListings:['sold listings','sold search results'],
-  price:['sale price','selling price','sell price','listing price','listed price','sale'],
+  price:['sale price','selling price','sell price','listing price','listed price','own website selling price','sale'],
   adRate:['ad rate','advertising rate','ads percent','ad rate percentage'],
   notes:['note','notes','remarks','comments','student remarks','empowerers remarks'],
   marketRate:['fee percentage','marketplace fee percentage','ebay fee rate'],
   ambiguousFee:['ebay fee','marketplace fee','selling fee','platform fee','ebay fee including vat'],
   marketplaceAmount:['marketplace fee amount','ebay fee amount','total marketplace fee'],
-  importedProfit:['profit','estimated profit','profit per unit','profit / unit','net profit','gross margin','profit agansit product','profit against product'],
+  importedProfit:['profit','estimated profit','estimated profit per unit','profit per unit','profit / unit','net profit','gross margin','profit agansit product','profit against product'],
   importedRoi:['roi','roi percent','return on investment'],
-  importedMargin:['margin percentage','margin percent'],
+  importedMargin:['margin percentage','margin percent','profit margin percentage','profit margin percent'],
   deliveredCost:['price with delivery'], landedWithTax:['final price after tax'],
-  acquisitionCost:['ad charges'], tax:['amazon buying tax'],
+  acquisitionCost:['ad charges','meta ads cost','advertising cost per delivered order','ad cost per delivered order','meta ad cost per delivered order'],
+  shipping:['inbound transportation','inbound freight','transportation cost per unit'],
+  courierCost:['outbound courier','courier charge','courier fee','delivery cost per order'],
+  packaging:['packaging cost','packing charges'],rtoCost:['rto allowance','rto cost','return to origin allowance'],
+  taxRate:['tax reserve','tax reserve percent','tax percentage'],otherCost:['overhead','other overhead','other expenses'],
+  purchaseQuantity:['order quantity','purchase quantity'],targetMargin:['target margin','target profit margin'],
+   tax:['amazon buying tax'],
   currency:['currency code','ccy'],
 };
 export function suggestColumn(header:string,columns:SheetColumn[],used:Set<string>) {
   const normalized=normalizeHeader(header);
   if(!normalized)return '';
   const usable=columns.filter(column=>!used.has(column.key)&&column.kind!=='output');
-  const knownOutput=['marketplacefeeperunit','landedcost','expensesunit','breakevenprice','advertisingcostunit','profitmargin','profitmarginpercent'];
+  const knownOutput=['marketplacefeeperunit','landedcost','expensesunit','breakevenprice','advertisingcostunit','profitmargin'];
   if(knownOutput.includes(normalized))return '';
   if(!header.includes('%')&&labels['ambiguousFee'].some(label=>normalizeHeader(label)===normalized)&&usable.some(column=>column.key==='marketRate')&&!used.has('ambiguousFee'))return 'ambiguousFee';
   const direct=usable.find(column=>normalizeHeader(column.label)===normalized||normalizeHeader(column.key)===normalized);
@@ -64,7 +71,8 @@ export async function readHuntingWorkbook(file:File):Promise<IncomingTab[]> {
   if(/\.csv$/i.test(file.name)){
     const {default:papa}=await import('papaparse');
     const parsed=papa.parse<string[]>(await file.text(),{skipEmptyLines:false});
-    if(parsed.errors.length)throw new Error(parsed.errors[0].message);
+    const error=parsed.errors.find(issue=>issue.code!=='UndetectableDelimiter');
+    if(error)throw new Error(error.message);
     if(parsed.data.length>5001||parsed.data.some(row=>row.length>150))throw new Error('Use up to 5,000 records and 150 columns.');
     return [{name:'CSV',rows:parsed.data.map(row=>row.map(cell=>({value:cell.trim()||null})))}];
   }
@@ -86,12 +94,15 @@ export async function readHuntingWorkbook(file:File):Promise<IncomingTab[]> {
   if(!tabs.length)throw new Error('The workbook has no readable worksheets.');
   return tabs;
 }
-export function columnValue(cell:IncomingCell,column:SheetColumn):Value {
+export function columnValue(cell:IncomingCell,column:SheetColumn,preferPoints=false):Value {
   if(column.kind==='url'&&cell.link)return cell.link;
-  if(column.kind==='percentage'&&cell.percent&&typeof cell.value==='number')return Number((cell.value*100).toPrecision(12));
+  if(column.kind==='percentage'&&cell.percent&&typeof cell.value==='number'){
+    return preferPoints&&Math.abs(cell.value)>=1?cell.value:Number((cell.value*100).toPrecision(12));
+  }
   return cell.value;
 }
 export function worksheetMarket(name:string) {
+  if(/\b(?:PKR|Pakistan)\b/i.test(name))return 'Pakistan';
   if(/\b(?:AU|Australia)\b/i.test(name))return 'AUS';
   if(/\b(?:UK|United Kingdom)\b/i.test(name))return 'UK';
   if(/\b(?:USA|US|United States)\b/i.test(name))return 'USA';
@@ -158,7 +169,7 @@ export async function exportHuntingFile(format:string,name:string,columns:SheetC
           const link=externalUrl(value);
           if(link)cell.l={Target:link,Tooltip:link};
         }
-        if((column.kind==='percentage'||['roi','margin'].includes(column.key))&&typeof value==='number'){
+        if((column.kind==='percentage'||column.format==='percent'||['roi','margin'].includes(column.key))&&typeof value==='number'){
           cell.v=value/100; cell.z='0.00%';
         }
         if(column.kind==='currency')cell.z='#,##0.00';

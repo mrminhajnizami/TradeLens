@@ -47,6 +47,34 @@
       @if (!marketRows().length) {<span class="chart-empty">No market records yet</span>}
     </section>
   </div>
+  <section class="surface subpanel">
+    <div class="card-heading"><h2>Business operations</h2></div>
+    <div class="form-grid filter-grid">
+      <label class="field"><span>Product</span><select class="control" [ngModel]="operationProduct()" (ngModelChange)="operationProduct.set($event)">
+        <option value="">All products</option>@for(product of products();track product.id){<option [value]="product.id">{{label(product)}}</option>}
+      </select></label>
+      <label class="field"><span>Market</span><select class="control" [ngModel]="operationMarket()" (ngModelChange)="operationMarket.set($event)">
+        <option value="">All markets</option>@for(market of markets;track market){<option>{{market}}</option>}
+      </select></label>
+      <label class="field"><span>Store</span><select class="control" [ngModel]="operationStore()" (ngModelChange)="operationStore.set($event)">
+        <option value="">All stores</option>@for(store of operationStores();track store.id){<option [value]="store.id">{{store.values['name']}}</option>}
+      </select></label>
+    </div>
+    @if(operationSummary().length){
+      <div class="table-scroll"><table class="data-table"><thead><tr>
+        <th>Currency</th><th>Inventory value</th><th>Low stock</th><th>Ads spend</th><th>Delivered orders</th>
+        <th>Pending COD</th><th>RTO rate</th><th>Net revenue</th><th>Net profit</th><th>Margin</th><th>ROI</th><th>ROAS</th>
+      </tr></thead><tbody>@for(item of operationSummary();track item.currency){
+        <tr><th scope="row">{{item.currency}}</th><td>{{amount(item.inventoryValue,item.currency)}}</td><td>{{item.lowStock}}</td>
+          <td>{{amount(item.spend,item.currency)}}</td><td>{{item.finance.deliveredOrders}}</td><td>{{amount(item.finance.codDue,item.currency)}}</td>
+          <td>{{item.finance.rtoRate===null?'N/A':item.finance.rtoRate.toFixed(1)+'%'}}</td>
+          <td>{{amount(item.finance.netRevenue,item.currency)}}</td><td>{{amount(item.finance.netProfit,item.currency)}}</td>
+          <td>{{item.finance.marginActual===null?'N/A':item.finance.marginActual.toFixed(1)+'%'}}</td>
+          <td>{{item.finance.roiActual===null?'N/A':item.finance.roiActual.toFixed(1)+'%'}}</td><td>{{item.roas?.toFixed(2)??'N/A'}}</td></tr>
+      }</tbody></table></div>
+      @if(operatingChart();as plot){<div class="records-chart"><tl-chart kind="bar" [labels]="plot.labels" [series]="plot.series" [summary]="plot.summary"></tl-chart></div>}
+    }@else{<p class="muted">No recorded orders, expenses, ad observations or inventory for these filters.</p>}
+  </section>
   <section class="surface recent-card">
     <div class="card-heading table-heading">
       <h2><lucide-icon name="layers" size="22"></lucide-icon> Recent Products</h2>
@@ -79,7 +107,7 @@
               <td>{{amount(numeric(values['price']),values['currency'])}}</td><td>{{amount(numeric(values['cost']),values['currency'])}}</td>
               <td>@if (quote) {<span class="pill" [class.positive]="quote.unit>0 && decision?.costingComplete && !decision?.lowMargin" [class.warning]="quote.unit>=0 && (!decision?.costingComplete || decision?.lowMargin)" [class.negative]="quote.unit<0">{{amount(quote.unit,values['currency'])}}</span> @if(!decision?.costingComplete){<small class="muted">Preliminary</small>}} @else {—}</td>
               <td>@if (quote?.margin != null) {<span class="pill" [class.positive]="quote!.margin!>0 && decision?.costingComplete && !decision?.lowMargin" [class.warning]="quote!.margin!>=0 && (!decision?.costingComplete || decision?.lowMargin)" [class.negative]="quote!.margin!<0">{{quote!.margin!.toFixed(1)}}%</span>} @else {—}</td>
-              <td>{{sales(values) ?? '—'}}</td><td>@if (decision; as evidence) {<span class="pill" [class.warning]="evidence.quality.coverage<100">{{qualityLabel(evidence.quality)}}</span>} @else {—}</td>
+              <td>{{sales(values) ?? '—'}}</td><td>@if (decision; as evidence) {<span class="pill" [class.warning]="evidence.quality.coverage<100">{{qualityLabel(evidence.quality,evidence.complete)}}</span>} @else {—}</td>
               <td><span class="pill" [class.positive]="current==='Approved'" [class.info]="current==='Researching'" [class.negative]="current==='Rejected'">
                 @if (current==='Approved') {<lucide-icon name="check" size="13"></lucide-icon>} @else if (current==='Researching') {<lucide-icon name="circle-help" size="13"></lucide-icon>}{{current}}
               </span></td>

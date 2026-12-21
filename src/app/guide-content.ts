@@ -37,6 +37,16 @@ export const guideSections:GuideSection[]=[
       'Save your row edits first. Check saved rows, select Sheet tools → Bulk edit, choose a destination and copy or move the records. The destination must use the same record type.',
       'Choose Export and select the scope, columns, and format. If you delete a sheet, its records are retained in their original record module.',
     ]),
+    topic('pakistan','Own Website — Pakistan',[
+      'Create a Hunting Sheet using Own Website — Pakistan. Check the PKR assumptions in Sheet defaults before entering quotations.',
+      'Record separate inbound freight, courier charges and Meta cost per delivered order. The 4% tax reserve is an editable planning assumption.',
+      'Use More row actions to link suppliers and competitors, start a costing scenario or record an approval decision. Review the evidence before buying stock.',
+    ],'hunting-sheet'),
+    topic('orders-cod','COD, refunds and actual profit',[
+      'Create a stock item and record a purchase receipt before dispatch. Add an order against the item and update its delivery status.',
+      'Enter the courier settlement date, reference and amount separately from delivery. Record refunds and recovered stock from a linked return.',
+      'In Profit and Loss enter a reporting period and currency. Compare sales profit with cash received and pending COD. Record actual ad costs in Expenses.',
+    ]),
     topic('products','Product Database',[
       'Open Product Database → Add product. Enter a name, the target market, sale price, supplier cost, and links in Quick Entry.',
       'Use Advanced Research to add competition evidence, demand, and risk. Review the score coverage before approving an item.',

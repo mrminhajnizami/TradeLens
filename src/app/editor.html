@@ -85,7 +85,7 @@
     }
     @if (collection()==='products' || collection()==='research') {
       <section class="surface subpanel"><h2><lucide-icon name="chart-no-axes-column-increasing" size="19"></lucide-icon> Research score</h2>
-        <div class="score-heading">{{qualityLabel(rating())}}</div>
+        <div class="score-heading">{{qualityLabel(rating(),decision().complete)}}</div>
         <dl class="metrics-list"><dt>Scoring weight evaluated</dt><dd>{{rating().coverage}}%</dd>
           <dt>Research completeness</dt><dd>{{decision().completeness}}%</dd>
           <dt>Evidence confidence</dt><dd>{{decision().confidence}}</dd>

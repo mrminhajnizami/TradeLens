@@ -16,7 +16,7 @@ export function profit(values: Values) {
   const sourcing = decimal(values['cost']);
   const quantity = decimal(values['quantity']) ?? new Decimal(1);
   if (!price || !sourcing || price.isNegative() || sourcing.isNegative() || !quantity.isInteger() || quantity.lte(0)) return null;
-  const expenseKeys=['shippingRevenue','marketRate','paymentRate','adRate','shipping','fixedFee','paymentFixed','adCost','packaging','tax','conversion','returns','otherCost','targetMargin','marketplaceAmount','internationalRate','taxRate','platformCost','acquisitionCost','codFee','rtoCost'];
+  const expenseKeys=['shippingRevenue','marketRate','paymentRate','adRate','shipping','fixedFee','paymentFixed','adCost','packaging','tax','conversion','returns','otherCost','targetMargin','marketplaceAmount','internationalRate','taxRate','platformCost','acquisitionCost','codFee','rtoCost','inboundDuty','inboundClearance','courierCost','handlingCost'];
   const percentKeys=['marketRate','paymentRate','adRate','targetMargin','internationalRate','taxRate'];
   const invalid=(key:string)=>{
     const raw=values[key];
@@ -35,16 +35,17 @@ export function profit(values: Values) {
   const feeRate=marketplaceRate.plus(get('paymentRate')).plus(advertisingRate)
     .plus(get('internationalRate')).plus(get('taxRate')).div(100);
   const priceOnly=values['feeBase']==='Item price';
-  const landed=sourcing.plus(get('shipping')).plus(get('tax'));
-  const otherCosts=['shipping','paymentFixed','packaging','tax','conversion','returns','otherCost','platformCost','codFee','rtoCost']
+  const landed=sourcing.plus(get('shipping')).plus(get('tax')).plus(get('inboundDuty')).plus(get('inboundClearance'));
+  const otherCosts=['shipping','paymentFixed','packaging','tax','conversion','returns','otherCost','platformCost','codFee','rtoCost','inboundDuty','inboundClearance','courierCost','handlingCost']
     .reduce((sum,field)=>sum.plus(get(field)),marketplaceFixed.plus(advertisingFixed));
   const fixedCosts=sourcing.plus(otherCosts);
-  const investedCost=(values['investmentBasis']==='Landed cost'?landed:fixedCosts).times(quantity);
   const revenue=price.plus(shippingRevenue).times(quantity);
   const feeBase=priceOnly?price:price.plus(shippingRevenue);
   const fees=feeBase.times(quantity).times(feeRate);
   const totalCost = fixedCosts.times(quantity).plus(fees);
   const net = revenue.minus(totalCost);
+  const investedCost=values['investmentBasis']==='Total cost'?totalCost:(values['investmentBasis']==='Landed cost'?landed:fixedCosts).times(quantity);
+  const advertisingPerUnit=feeBase.times(advertisingRate).div(100).plus(advertisingFixed);
   const shippingNet = priceOnly ? shippingRevenue : shippingRevenue.times(new Decimal(1).minus(feeRate));
   const target = get('targetMargin').div(100);
   const breakEvenBase = new Decimal(1).minus(feeRate);
@@ -53,7 +54,7 @@ export function profit(values: Values) {
     revenue: revenue.toNumber(), totalCost: totalCost.toNumber(), invested: investedCost.toNumber(),
     net: net.toNumber(), unit: net.div(quantity).toNumber(),
     marketplaceFeePerUnit:feeBase.times(marketplaceRate).div(100).plus(marketplaceFixed).toNumber(),
-    advertisingPerUnit:feeBase.times(advertisingRate).div(100).plus(advertisingFixed).toNumber(),
+    advertisingPerUnit:advertisingPerUnit.toNumber(),
     landedPerUnit:landed.toNumber(), expensesPerUnit:totalCost.div(quantity).toNumber(),
     margin: revenue.isZero() ? null : net.div(revenue).times(100).toNumber(),
     roi: investedCost.isZero() ? null : net.div(investedCost).times(100).toNumber(),
@@ -61,6 +62,8 @@ export function profit(values: Values) {
     minimumProfitPrice:breakEvenBase.lte(0)?null:Decimal.max(0,fixedCosts.minus(shippingNet).div(breakEvenBase)
       .times(100).floor().plus(1).div(100)).toNumber(),
     targetPrice: targetBase.lte(0) ? null : Decimal.max(0, fixedCosts.minus(shippingNet).plus(shippingRevenue.times(target)).div(targetBase)).toDecimalPlaces(2, Decimal.ROUND_UP).toNumber(),
+    maxAcquisition:revenue.times(new Decimal(1).minus(target)).minus(totalCost).div(quantity).plus(advertisingPerUnit).toNumber(),
+    estimatedRoas:advertisingPerUnit.gt(0)?revenue.div(quantity).div(advertisingPerUnit).toNumber():null,
     maxCost: revenue.times(new Decimal(1).minus(target)).minus(fees).div(quantity).minus(otherCosts).toNumber(),
   };
 }

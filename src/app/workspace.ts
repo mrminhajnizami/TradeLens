@@ -2,8 +2,9 @@ import type { HuntingConfig, SheetImportMapping, SheetPreset } from './sheet-con
 import { Injectable, computed, signal } from '@angular/core';
 import { openDB, type DBSchema } from 'idb';
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { createEntry, type Entry, type Values } from './model';
+import { createEntry, dateOnly, number, type Entry, type Values } from './model';
 import { allFields, schemas } from './schema';
+import { orderAmount } from './operations';
 import { researchAssessment } from './decision';
 import { inventoryBalance, score } from './finance';
 import { validatePreset, type FeePreset } from './fee-presets';
@@ -43,11 +44,11 @@ interface Preferences {
   score:Values; scoreVersion:number; scores:Record<number,Values>; columns:Record<string,string[]>;
   presets:Record<string,Record<string,string>>; read:string[]; recent:string[]; feePresets:FeePreset[];
   lastBackup:string; analysis:Record<string,Values>;
-  huntingSheets:HuntingConfig[]; huntingMappings:SheetImportMapping[]; huntingPresets:SheetPreset[]; huntingActive:string;
+  huntingSheets:HuntingConfig[]; huntingMappings:SheetImportMapping[]; huntingPresets:SheetPreset[]; huntingActive:string; huntingModuleActive:Record<string,string>; huntingTemplates:HuntingConfig[];
 }
 export const defaults: Preferences = {
   currency:'USD',market:'USA',platform:'eBay',targetMargin:20,priceAlert:10,titleLimit:80,
-  score:{},scoreVersion:1,scores:{1:{}},columns:{},presets:{},read:[],recent:[],feePresets:[],lastBackup:'',analysis:{},huntingSheets:[],huntingMappings:[],huntingPresets:[],huntingActive:'main',
+  score:{},scoreVersion:1,scores:{1:{}},columns:{},presets:{},read:[],recent:[],feePresets:[],lastBackup:'',analysis:{},huntingSheets:[],huntingMappings:[],huntingPresets:[],huntingActive:'main',huntingModuleActive:{},huntingTemplates:[],
 };
 
 export interface WorkspaceBackup {
@@ -73,7 +74,7 @@ function backupPreferences(value:unknown):Preferences {
     !listOfStrings(settings.read) || !listOfStrings(settings.recent) || !Array.isArray(settings.feePresets)) {
     throw new Error('Invalid backup settings.');
   }
-  if(!Array.isArray(settings.huntingSheets)||!settings.huntingSheets.every(sheet=>isObject(sheet)&&typeof sheet.id==='string'&&
+  if(!Array.isArray(settings.huntingSheets)||!Array.isArray(settings.huntingTemplates)||!mapOf(settings.huntingModuleActive,id=>typeof id==='string')||![...settings.huntingSheets,...settings.huntingTemplates].every(sheet=>isObject(sheet)&&typeof sheet.id==='string'&&
     typeof sheet.name==='string'&&typeof sheet.template==='string'&&mapOf(sheet.defaults,primitive)&&Array.isArray(sheet.columns)&&
     sheet.columns.every(column=>isObject(column)&&typeof column.key==='string'&&typeof column.label==='string'&&typeof column.kind==='string'))||
     !Array.isArray(settings.huntingMappings)||!settings.huntingMappings.every(mapping=>isObject(mapping)&&
@@ -150,7 +151,8 @@ export class Workspace {
       this.ready.set(true);
     }
   }
-  entries(collection:string) { return this.visible().filter(row => row.collection === collection); }
+  entries(collection:string) { return this.visible().filter(row => row.collection === collection && row.values['sheetSnapshot']!==true && !(collection==='products'&&row.values['originProduct'])); }
+  sheetEntries(collection:string){return this.visible().filter(row=>row.collection===collection);}
 
   notify(message:unknown,error=false) {
     clearTimeout(this.notificationTimer);
@@ -177,6 +179,15 @@ export class Workspace {
   async saveDraft(key:string,value:EditorDraft) {
     await (await this.database).put('prefs',value,key);
   }
+  async sheetDrafts<T>(key:string):Promise<T[]> {
+    const value=await (await this.database).get('prefs',key);
+    return Array.isArray(value)?value as T[]:[];
+  }
+  async saveSheetDrafts<T>(key:string,rows:T[]) {
+    const database=await this.database;
+    if(rows.length)await database.put('prefs',rows,key);
+    else await database.delete('prefs',key);
+  }
   async removeDraft(key:string) {
     await (await this.database).delete('prefs',key);
   }
@@ -191,24 +202,49 @@ export class Workspace {
     await transaction.done;
     this.prefs.set(next);
   }
-  updateHuntingSheet(changes:Parameters<Workspace['settings']>[0]|undefined,rows:Entry[]) {
+  updateHuntingSheet(changes:Parameters<Workspace['settings']>[0]|undefined,rows:Entry[],remove:Entry[]=[]){
     return this.serial(async () => {
       const existing=new Map(this.visible().map(row=>[row.id,row]));
+      for(const row of remove){
+        if(existing.get(row.id)?.updated!==row.updated)throw new Error('A record changed. Reload the sheet before replacing its records.');
+        if(row.collection==='movements'||row.collection==='returns'||row.collection==='orders')
+          throw new Error('Replace is unavailable for posted inventory, order and return records.');
+      }
+      const now=Date.now();
       const updated=rows.map(row=>{
         const current=existing.get(row.id);
         if(current && current.updated!==row.updated)throw new Error('A record changed. Reload the sheet before trying again.');
-        const stamp=new Date(Math.max(Date.now(),Date.parse(row.updated)+1)).toISOString();
-        return {...row,updated:stamp,demo:this.mode()==='local'&&this.demo()};
+        const values={...row.values};
+        this.validate(row.collection,values);
+        const stamp=new Date(Math.max(now,Date.parse(row.updated)+1)).toISOString();
+        return {...row,values,updated:stamp,demo:this.mode()==='local'&&this.demo()};
       });
+      const next=new Map(existing);
+      for(const row of remove)next.delete(row.id);
+      for(const row of updated)next.set(row.id,row);
+      const linked=new Map([...next.values()].map(row=>[row.id,row.collection]));
+      for(const row of remove)if([...next.values()].some(entry=>allFields(entry.collection).some(field=>field.relation===row.collection&&entry.values[field.key]===row.id)))
+        throw new Error('A record in this sheet is linked elsewhere. Merge instead of replacing it.');
+      for(const row of updated){
+        this.checkRelationships(row.collection,row.values,linked);
+        if(row.values['sheetSnapshot']===true)continue;
+        const prior=existing.get(row.id);
+        if(row.collection==='returns'&&row.values['resolution']==='Resolved'&&(!prior||
+          ['order','resolution','refund','recovered','damaged','returnKind','date','currency','courierFee','returnShipping'].some(key=>(row.values[key]??null)!==(prior.values[key]??null))))
+          throw new Error('Use the return record to resolve it or enter a correction.');
+        if(row.collection==='orders'&&prior&&['status','item','quantity'].some(key=>(row.values[key]??null)!==(prior.values[key]??null)))
+          throw new Error('Update the order status or inventory linkage on the order itself.');
+      }
+      if(updated.length||remove.length)this.validateBusinessEntries([...next.values()]);
       if(this.mode()==='local'){
         const saved=await (await this.database).get('prefs','settings');
         const current={...defaults,...(isObject(saved)?saved:{})};
         const settings=changes?{...current,...(typeof changes==='function'?changes(current):changes)}:undefined;
-        await this.writeLocal(updated,[],[],settings);
+        await this.writeLocal(updated,remove.map(row=>row.id),[],settings);
       }else {
         const current=this.prefs();
         const settings=changes?{...current,...(typeof changes==='function'?changes(current):changes)}:null;
-        await this.commitCloudRows(updated,settings,existing);
+        await this.commitCloudRows(updated,settings,existing,remove);
       }
     });
   }
@@ -235,10 +271,17 @@ export class Workspace {
     return researchAssessment(values,preferences.scores[Number(values['scoreVersion'])]??preferences.score,preferences.targetMargin,linkedRisk);
   }
 
-  save(collection:string,values:Values,previous?:Entry,attachment?:StoredFile) {
+  save(collection:string,values:Values,previous?:Entry,attachment?:StoredFile,newId?:string) {
     return this.serial(async () => {
       const current = previous ? this.visible().find(row => row.id === previous.id) : undefined;
       if (previous && current?.updated !== previous.updated) throw new Error('This record changed. Reopen it before saving.');
+      if(!previous&&newId){
+        const prior=this.visible().find(row=>row.id===newId);
+        if(prior){
+          if(prior.collection===collection&&Object.entries(values).every(([key,value])=>(prior.values[key]??null)===(value??null)))return prior;
+          throw new Error('This row already exists. Reload before saving it again.');
+        }
+      }
       const clean:Values = {...values,name:String(values['name'] ?? '').trim()};
       if(current)for(const key of Object.keys(clean).filter(key=>key.startsWith('sheetDefault_'))){
         const field=key.slice(key.indexOf('_',13)+1);
@@ -253,11 +296,20 @@ export class Workspace {
         if (score(clean).blocked || blockingRisk) throw new Error('Resolve critical risks or failed compliance before approving this research.');
       }
       if (collection === 'products' || collection === 'research') clean['scoreVersion'] = this.prefs().scoreVersion;
+      const snapshot=clean['sheetSnapshot']===true;
+      if(collection==='orders'&&!snapshot){
+        const priorSettlement=current?.values['settlementId'];
+        if(priorSettlement)clean['settlementId']=priorSettlement;
+        else if((number(clean['settled'])??0)>0)clean['settlementId']=crypto.randomUUID();
+        if(current?.values['earnedOn'])clean['earnedOn']=current.values['earnedOn'];
+        else if(clean['status']==='Delivered')clean['earnedOn']=clean['delivered']||clean['date']||dateOnly();
+      }
       const row = {...createEntry(collection,clean,current),demo:this.mode() === 'local' && this.demo()};
+      if(newId&&!current)row.id=newId;
       if(current && row.updated<=current.updated) row.updated=new Date(Date.parse(current.updated)+1).toISOString();
-      if (collection === 'movements') {
+      if (collection === 'movements'&&!snapshot) {
         if (!current) row.created = row.updated = new Date(this.nextMovementTime(this.entries('movements'))).toISOString();
-        if (current?.values['order']) throw new Error('Update this stock movement through its order.');
+        if (current?.values['order']||current?.values['returnRecord']) throw new Error('Record a correcting movement for posted stock history.');
         if (current && current.values['item'] !== row.values['item']) throw new Error('Create a new stock movement to change the stock item.');
         this.checkStock(row, current?.id);
       }
@@ -265,12 +317,11 @@ export class Workspace {
         delete row.values['available'];
         delete row.values['reserved'];
       }
-      const orderMovement = collection === 'orders' ? this.orderMovement(row) : undefined;
-      const rows=orderMovement?[row,orderMovement]:[row];
+      const movement = snapshot?undefined:collection==='orders'?this.orderMovement(row):collection==='returns'?this.returnMovement(row,current):undefined;
+      const rows=movement?[row,movement]:[row];
       if(attachment) await this.writeLocal(rows,[],[attachment]);
-      else if(this.mode()==='cloud'&&!orderMovement&&collection!=='movements'&&collection!=='orders'){
-        await this.commitCloudRows(rows,null,new Map(current?[[current.id,current]]:[]));
-      }else await this.write(rows);
+      else if(this.mode()==='cloud')await this.commitCloudRows(rows,null,new Map(current?[[current.id,current]]:[]));
+      else await this.write(rows);
       return row;
     });
   }
@@ -281,7 +332,7 @@ export class Workspace {
       if (value === undefined || value === null || value === '') continue;
       if (field.kind === 'number' || field.kind === 'integer') {
         const parsed = Number(value);
-        const acceptsNegative = collection === 'orders' && field.key === 'actual';
+        const acceptsNegative = collection === 'orders' && field.key === 'actual'||['importedProfit','importedRoi','importedMargin'].includes(field.key);
         if (!Number.isFinite(parsed) || !acceptsNegative && parsed < 0 || field.kind === 'integer' && !Number.isSafeInteger(parsed) || field.max != null && parsed > field.max) throw new Error(field.label + ' is out of range.');
         values[field.key] = parsed;
       }
@@ -297,8 +348,46 @@ export class Workspace {
       if (!allFields('movements').find(field=>field.key==='type')?.options?.includes(String(values['type'])))
         throw new Error('Choose a valid movement type.');
     }
+    if(collection==='orders'&&number(values['settled'])!==null){
+      const collected=number(values['collected']);
+      if(collected===null||number(values['settled'])!>collected)throw new Error('Settled amount must be at most the recorded collected amount.');
+      if(number(values['settled'])!>0&&(!values['settlementDate']||!values['settlementReference']))
+        throw new Error('Enter the settlement date and reference.');
+    }
+    if(collection==='returns'){
+      if(!values['order']||!values['date']||!values['returnKind']||!values['resolution'])throw new Error('Choose the order, return type, date and resolution.');
+      for(const key of ['recovered','damaged'])if(number(values[key])!==null&&!Number.isSafeInteger(number(values[key])))throw new Error('Return stock quantities must be whole units.');
+    }
+    if(collection==='financial-periods'&&values['start']&&values['date']&&String(values['start'])>String(values['date']))throw new Error('The end date must follow the start date.');
     if (collection === 'research' && !values['product']) throw new Error('Select a product for this market research record.');
     if (collection === 'exchange-rates' && (!(Number(values['rate']) > 0) || !values['currency'] || !values['target'] || !values['date'])) throw new Error('Enter both currencies, a positive rate, and an effective date.');
+  }
+
+  private validateBusinessEntries(rows:Entry[]){
+    const returns=new Set<string>();
+    const posted=new Set<string>();
+    const ledgers=new Map<string,Entry[]>();
+    for(const row of rows){
+      if(row.values['sheetSnapshot']===true)continue;
+      if(row.collection==='returns'){
+        const id=String(row.values['order']);
+        if(returns.has(id))throw new Error('An order can have only one posted return record.');
+        returns.add(id);
+      }
+      if(row.collection==='movements'){
+        const item=String(row.values['item']);
+        const list=ledgers.get(item)??[];
+        list.push(row);ledgers.set(item,list);
+        if(row.values['order']){
+          const key=JSON.stringify([row.values['order'],row.values['type']]);
+          if(posted.has(key))throw new Error('That stock event is already posted for this order.');
+          posted.add(key);
+        }
+      }
+    }
+    for(const ledger of ledgers.values()){
+      if(!inventoryBalance(ledger.sort((a,b)=>a.created.localeCompare(b.created)).map(row=>row.values)))throw new Error('The operation would invalidate the stock ledger.');
+    }
   }
 
   private checkRelationships(collection:string, values:Values, linked:Map<string,string>) {
@@ -326,6 +415,34 @@ export class Workspace {
     this.checkStock(movement);
     return movement;
   }
+  private returnMovement(row:Entry,previous?:Entry) {
+    const values=row.values;
+    if(this.entries('returns').some(entry=>entry.id!==row.id&&entry.values['order']===values['order']))
+      throw new Error('This order already has a return or refund record. Update the existing record.');
+    const order=this.entries('orders').find(entry=>entry.id===values['order']);
+    if(!order)throw new Error('Choose a saved order.');
+    if(order.values['currency']&&values['currency']!==order.values['currency'])
+      throw new Error('Use the order currency for its return.');
+    const refund=number(values['refund'])??0, paid=number(order.values['collected'])??orderAmount(order.values);
+    const units=number(values['recovered'])??0, damaged=number(values['damaged'])??0;
+    if(paid!==null&&refund>paid)throw new Error('The refund exceeds the order amount collected.');
+    if(units+damaged>(number(order.values['quantity'])??0))throw new Error('Returned units exceed the order quantity.');
+    if(previous?.values['resolution']==='Resolved'){
+      if(['order','currency','date','refund','recovered','damaged','returnKind','courierFee','returnShipping','resolution'].some(key=>(values[key]??null)!==(previous.values[key]??null)))
+        throw new Error('Resolved return amounts and stock are locked. Record a separate accounting correction.');
+      return;
+    }
+    if(values['resolution']!=='Resolved'||!units)return;
+    const events=this.entries('movements').filter(entry=>entry.values['order']===order.id);
+    if(!order.values['item']||!events.some(entry=>entry.values['type']==='Stock out'))throw new Error('Post the original inventory dispatch before restoring stock.');
+    if(events.some(entry=>entry.values['type']==='Return'))throw new Error('Stock has already been restored for this order.');
+    const movement=createEntry('movements',{name:'Recovered stock · '+order.values['name'],item:order.values['item'],order:order.id,
+      returnRecord:row.id,quantity:units,type:'Return',date:values['date']});
+    movement.created=movement.updated=new Date(this.nextMovementTime(this.entries('movements'))).toISOString();
+    movement.demo=row.demo;
+    this.checkStock(movement);
+    return movement;
+  }
   private nextMovementTime(rows:Entry[]) {
     return rows.reduce((time,row)=>row.collection==='movements' ? Math.max(time,Date.parse(row.created)+1) : time,Date.now());
   }
@@ -341,11 +458,14 @@ export class Workspace {
   }
   async remove(row:Entry) {
     return this.serial(async () => {
+      const current=this.visible().find(entry=>entry.id===row.id);
+      if(current?.updated!==row.updated)throw new Error('This record changed. Reload before deleting.');
+      if(row.collection==='returns'&&row.values['resolution']==='Resolved'&&row.values['sheetSnapshot']!==true)throw new Error('Resolved returns are retained in the audit history.');
       const references = this.visible().some(entry => entry.id !== row.id &&
         allFields(entry.collection).some(field => field.relation === row.collection && entry.values[field.key] === row.id));
       if (references) throw new Error('This record is linked from other records. Remove or change those links first.');
-      if (row.collection === 'movements') {
-        if (row.values['order']) throw new Error('Order-generated stock history is protected. Record a correcting movement.');
+      if (row.collection === 'movements'&&row.values['sheetSnapshot']!==true) {
+        if (row.values['order']||row.values['returnRecord']) throw new Error('Order-generated stock history is protected. Record a correcting movement.');
         const rest = this.entries('movements').filter(entry => entry.values['item'] === row.values['item'] && entry.id !== row.id)
           .sort((a,b) => a.created.localeCompare(b.created));
         if (!inventoryBalance(rest.map(entry => entry.values))) throw new Error('Deleting this movement would invalidate the stock ledger.');
@@ -491,10 +611,15 @@ export class Workspace {
       const acceptedIds = new Set(accepted.map(row => row.id));
       const retained = replace ? [] : existing;
       const imported = [...retained,...accepted];
+      if(spreadsheet&&accepted.some(row=>row.collection==='returns'&&row.values['resolution']==='Resolved'))
+        throw new Error('Import returns as Pending and resolve them after review.');
+      if(spreadsheet&&accepted.some(row=>row.collection==='orders'&&row.values['item']&&['Dispatched','In transit','Delivered','Delayed','Returned','Returned to Origin','Refunded'].includes(String(row.values['status']))))
+        throw new Error('Import orders with inventory linked as Pending. Post the dispatch from the saved order.');
+      this.validateBusinessEntries(imported);
       const linked = new Map(imported.map(row => [row.id,row.collection]));
       for(const row of accepted) this.checkRelationships(row.collection,row.values,linked);
       for (const inventory of imported.filter(row => row.collection === 'inventory')) {
-        const movements = imported.filter(row => row.collection === 'movements' && row.values['item'] === inventory.id).sort((a,b) => a.created.localeCompare(b.created));
+        const movements = imported.filter(row => row.collection === 'movements' && row.values['sheetSnapshot']!==true && row.values['item'] === inventory.id).sort((a,b) => a.created.localeCompare(b.created));
         if (!inventoryBalance(movements.map(row => row.values))) throw new Error('Import would create an invalid inventory ledger.');
       }
       if (replace && this.mode() === 'cloud') throw new Error('Full replacement is available only in a local workspace. Merge records into cloud.');
@@ -533,17 +658,18 @@ export class Workspace {
     if (!persistentIdentity) return row.id;
     return [row.collection,row.values['huntingSheetId']??(row.collection==='products'?'main':''),row.values['name'],row.values['product'],row.values['market'],row.values['platform']].map(value => String(value ?? '').trim().toLowerCase()).join('|');
   }
-  private async commitCloudRows(rows:Entry[],settings:Preferences|null,expected:Map<string,Entry>) {
+  private async commitCloudRows(rows:Entry[],settings:Preferences|null,expected:Map<string,Entry>,remove:Entry[]=[]) {
     const account=this.accountId;
     const recordChanges=rows.map(row=>({...row,expectedUpdated:expected.get(row.id)?.updated??null}));
     const {data,error}=await this.client!.rpc('update_hunting_sheet',{
       expected_version:this.preferencesVersion,new_settings:settings,record_changes:recordChanges,
+      ...(remove.length?{removed_records:remove.map(row=>({id:row.id,updated:row.updated}))}:{}),
     });
     if(error)throw error;
     if(account!==this.accountId)throw new Error('The cloud session changed. Sign in and refresh.');
     this.preferencesVersion=data;
     if(settings)this.prefs.set(settings);
-    const replaced=new Set(rows.map(row=>row.id));
+    const replaced=new Set([...rows,...remove].map(row=>row.id));
     this.cloudRows.update(current=>[...current.filter(row=>!replaced.has(row.id)),...rows]);
     this.lastSync.set(new Date().toISOString());
   }
@@ -551,6 +677,7 @@ export class Workspace {
     const current=this.prefs();
     const merge=<T>(current:T[],imported:T[],key:(item:T)=>string)=>[...new Map([...imported,...current].map(item=>[key(item),item])).values()];
     return {...current,
+      huntingTemplates:merge(current.huntingTemplates,incoming.huntingTemplates,item=>item.id),
       huntingSheets:merge(current.huntingSheets,incoming.huntingSheets,item=>item.id),
       huntingMappings:merge(current.huntingMappings,incoming.huntingMappings,item=>item.name),
       huntingPresets:merge(current.huntingPresets,incoming.huntingPresets,item=>item.id),

@@ -32,24 +32,15 @@
           </button>
           @if (groupOpen(group.name) || collapsed()) {
             @for (link of group.links; track link[0]; let index = $index) {
-              <a class="nav-link" [class.nav-secondary]="group.name === 'Sourcing' && [1,3].includes(index) || group.name === 'Operations' && index > 2 || group.name === 'Product Intelligence' && index > 6 || group.name === 'Management' && index > 1"
+              <a class="nav-link" [class.nav-secondary]="index >= group.primary"
                 [class.active]="active(link[0])" [attr.aria-current]="active(link[0])?'page':null" [routerLink]="['/',link[0]]" [title]="link[1]">
                 <lucide-icon [name]="link[2]" size="19"></lucide-icon><span class="nav-copy">{{link[1]}}</span>
               </a>
             }
-            @if (group.name !== 'Management') {
-              <details class="nav-more"><summary class="nav-link"><lucide-icon name="more-horizontal" size="19"></lucide-icon><span class="nav-copy">More {{group.name === 'Product Intelligence' ? 'research' : group.name.toLowerCase()}}</span></summary>
-                @for (link of group.links; track link[0]; let index = $index) {
-                  @if (group.name === 'Sourcing' && [1,3].includes(index) || group.name === 'Operations' && index > 2 || group.name === 'Product Intelligence' && index > 6) {
-                    <a class="nav-link" [class.active]="active(link[0])" [routerLink]="['/',link[0]]" [title]="link[1]"><lucide-icon [name]="link[2]" size="18"></lucide-icon><span class="nav-copy">{{link[1]}}</span></a>
-                  }
-                }
-              </details>
-            }
-            @if (group.name === 'Management') {
-              <details class="nav-more"><summary class="nav-link"><lucide-icon name="more-horizontal" size="19"></lucide-icon><span class="nav-copy">More management</span></summary>
-                @for (link of group.links.slice(2); track link[0]) {
-                  <a class="nav-link" [class.active]="active(link[0])" [routerLink]="['/',link[0]]" [title]="link[1]"><lucide-icon [name]="link[2]" size="18"></lucide-icon><span class="nav-copy">{{link[1]}}</span></a>
+            @if (group.links.length>group.primary) {
+              <details class="nav-more"><summary class="nav-link"><lucide-icon name="more-horizontal" size="19"></lucide-icon><span class="nav-copy">More {{group.name.toLowerCase()}}</span></summary>
+                @for (link of group.links.slice(group.primary);track link[0]){
+                  <a class="nav-link" [class.active]="active(link[0])" [routerLink]="['/',link[0]]" [title]="link[1]"><lucide-icon [name]="link[2]" size="18"></lucide-icon>{{link[1]}}</a>
                 }
               </details>
             }

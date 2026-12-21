@@ -1,13 +1,16 @@
+import { moduleTemplates, pakistanTemplate, sheetModules } from './sheet-modules';
 import { currencies, markets, platforms, statuses, type Value, type Values } from './model';
 
-export type SheetKind='text'|'number'|'currency'|'percentage'|'url'|'date'|'dropdown'|'checkbox'|'notes'|'output';
+export type SheetKind='text'|'number'|'currency'|'percentage'|'url'|'date'|'dropdown'|'checkbox'|'notes'|'output'|'relation';
 export interface SheetColumn {
   key:string; label:string; kind:SheetKind;
+  relation?:string; format?:'currency'|'number'|'percent'|'text';
   options?:readonly string[]; hidden?:boolean; required?:boolean; pinned?:boolean; width?:number;
   formula?:{left:string; operator:'+'|'-'|'*'|'/'; right:string};
 }
 export interface HuntingConfig {
   id:string; name:string; template:string; defaults:Values; columns:SheetColumn[]; archived?:boolean;
+  filters?:{key:string; operator:'contains'|'equals'|'gte'|'lte'|'empty'; value:string}[];
   filter?:{key:string; value:string}; sort?:{key:string; descending:boolean};
 }
 export interface SheetImportMapping {name:string; columns:Record<string,string>; feeUnit:'amount'|'percent'|'';}
@@ -47,7 +50,12 @@ const competitorColumns=[{...field('name','Competitor name'),required:true,pinne
   field('price','Sale price','currency'),field('sales','Recent sales','number'),field('feedback','Seller feedback (%)','percentage'),field('date','Research date','date'),field('notes','Notes','notes')];
 const ebay = productColumns.slice(0,12).map(column=>column.key);
 const shopify=['name','supplierUrl','competitorUrl','url','currency','cost','price','shipping','paymentRate','platformCost','adCost','acquisitionCost','unit','roi','margin','notes'];
-export const sheetTemplates=[
+const extendedTemplates=[pakistanTemplate,...sheetModules.flatMap(module=>moduleTemplates(module.id))];
+interface SheetTemplate {
+  id:string; name:string; collection:string; visible?:string[]; platform?:string;
+  filter?:{key:string;value:string}; columns?:SheetColumn[]; defaults?:Values;
+}
+export const sheetTemplates:SheetTemplate[]=[
   {id:'ebay',name:'eBay Product Hunting',collection:'products',visible:ebay,platform:'eBay',filter:{key:'platform',value:'eBay'}},
   {id:'shopify',name:'Shopify Product Hunting',collection:'products',visible:shopify,platform:'Shopify',filter:{key:'platform',value:'Shopify'}},
   {id:'amazon',name:'Amazon Product Research',collection:'products',visible:['name','supplierUrl','url','currency','cost','price','marketRate','unit','roi','last30','notes'],platform:'Amazon',filter:{key:'platform',value:'Amazon'}},
@@ -57,6 +65,7 @@ export const sheetTemplates=[
   {id:'competitors',name:'Competitor Research',collection:'competitors',visible:competitorColumns.map(column=>column.key)},
   {id:'approved',name:'Approved Products',collection:'products',visible:ebay,filter:{key:'status',value:'Approved'}},
   {id:'rejected',name:'Rejected Products',collection:'products',visible:ebay,filter:{key:'status',value:'Rejected'}},
+  ...extendedTemplates,
   {id:'blank',name:'Blank Custom Sheet',collection:'products',visible:['name']},
 ];
 export function sheetTemplate(id:string) {
@@ -64,20 +73,23 @@ export function sheetTemplate(id:string) {
 }
 export function templateColumns(id:string):SheetColumn[] {
   const template=sheetTemplate(id);
+  if(template.columns)return template.columns.map(column=>({...column}));
+  const visible=template.visible??[];
   const available=template.collection==='suppliers'?supplierColumns:template.collection==='competitors'?competitorColumns:productColumns;
-  const ordered=[...template.visible,...available.map(column=>column.key).filter(key=>!template.visible.includes(key))];
+  const ordered=[...visible,...available.map(column=>column.key).filter(key=>!visible.includes(key))];
   return ordered.map(key=>{
     const column=available.find(item=>item.key===key)!;
     const label=key==='url'&&template.collection==='products'&&id!=='ebay'
       ? id==='shopify'?'Shopify product link':id==='amazon'?'Amazon product link':'Marketplace link'
       : column.label;
-    return {...column,label,hidden:!template.visible.includes(key)};
+    return {...column,label,hidden:!visible.includes(key)};
   });
 }
 export function makeSheet(templateId:string,id:string,name:string):HuntingConfig {
   const template=sheetTemplate(templateId);
   return {id,name,template:template.id,columns:templateColumns(template.id),defaults:{
     ...(template.platform?{platform:template.platform}:{}),
+    ...template.defaults,
     ...(template.filter?.key==='status'?{status:template.filter.value}:{}),
   }};
 }

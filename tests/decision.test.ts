@@ -12,7 +12,7 @@ const evidence={
 test('high estimated profit alone has a provisional score and no approval recommendation',()=>{
   const result=researchAssessment({price:39.99,cost:12,currency:'USD',soldListings:18});
   assert.equal(result.quality.value,100);
-  assert.equal(qualityLabel(result.quality),'100 provisional · 25% covered');
+  assert.equal(qualityLabel(result.quality),'Provisional · 25% covered');
   assert.equal(result.sales,null);
   assert.equal(result.demandRatio,null);
   assert.equal(result.costingComplete,false);

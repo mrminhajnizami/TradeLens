@@ -93,6 +93,11 @@ test('all record collections persist and restore with links in an isolated profi
         await page.getByLabel('Movement type').selectOption('Stock in');
         await page.getByLabel('Units',{exact:true}).fill('5');
       }
+      if(collection==='returns'){
+        await page.getByLabel('Return date',{exact:true}).fill('2026-12-19');
+        await page.getByLabel('Return type',{exact:true}).selectOption('Refund only');
+        await page.getByLabel('Resolution status',{exact:true}).selectOption('Pending');
+      }
       if(collection==='exchange-rates'){
         await page.getByLabel('Target currency').selectOption('GBP');
         await page.getByLabel('Target units per source unit').fill('0.8');

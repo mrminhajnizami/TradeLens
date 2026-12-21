@@ -1,9 +1,9 @@
-import { Component, ElementRef, HostListener, computed, inject, signal, viewChild } from '@angular/core';
+import { Component, ElementRef, HostListener, computed, effect, inject, input, signal, viewChild } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { RouterLink } from '@angular/router';
+import { ActivatedRoute, RouterLink } from '@angular/router';
 import { LucideAngularModule } from 'lucide-angular';
-import { number, amount, createEntry, currencies, currencyFor, enumValue, type Entry, type Value, type Values } from './model';
-import { costsReviewed } from './decision';
+import { number, amount, createEntry, dateOnly, currencies, currencyFor, enumValue, type Entry, type Value, type Values } from './model';
+import { competitorAssessment, costsReviewed, storeAgeMonths } from './decision';
 import { profit } from './finance';
 import { download, toCsv } from './files';
 import { classifyFee, columnValue, emptyCell, exportHuntingFile, normalizeHeader, readHuntingWorkbook, suggestColumn, workbookProductName, worksheetMarket, type IncomingTab } from './hunting-workbook';
@@ -11,6 +11,10 @@ import { currencyIn, customKinds, defaultHuntingSheet, examplePreset, makeSheet,
   type HuntingConfig, type SheetColumn, type SheetKind, type SheetPreset } from './sheet-config';
 import { UrlInput } from './url-input';
 import { Workspace } from './workspace';
+import { advertisingMetrics, financialPeriod, outstandingCod, stockMetrics } from './operations';
+import { moduleTemplates, sheetModules } from './sheet-modules';
+const moduleTemplateIds=new Set(sheetModules.flatMap(module=>moduleTemplates(module.id).map(template=>template.id)));
+const effectCollections=['orders','movements','returns','advertising'];
 
 interface SheetDraft {id:string; scope:string; previous?:Entry; values:Values; error?:string;}
 type FeeUnit=''|'amount'|'percent';
@@ -26,7 +30,67 @@ const fieldsForImport=(columns:SheetColumn[])=>columns.filter(column=>column.kin
 @Component({selector:'tl-hunting-sheet',imports:[FormsModule,RouterLink,LucideAngularModule,UrlInput],templateUrl:'./hunting-sheet.html'})
 export class HuntingSheet {
   readonly store=inject(Workspace);
-  readonly templates=sheetTemplates;
+  readonly moduleId=input('hunting-sheet');
+  readonly route=inject(ActivatedRoute);
+  readonly module=computed(()=>sheetModules.find(module=>module.id===this.moduleId()));
+  readonly title=computed(()=>this.module()?.title??'Hunting Sheet');
+  readonly templates=computed(()=>this.module()?moduleTemplates(this.moduleId()):sheetTemplates.filter(template=>!moduleTemplateIds.has(template.id)));
+  readonly savedTemplates=computed(()=>this.store.prefs().huntingTemplates.filter(item=>this.templates().some(template=>template.id===item.template)));
+  readonly templateName=signal('');
+  readonly baseSheet=computed(()=>this.module()?makeSheet(this.templates()[0].id,'default-'+this.moduleId(),this.templates()[0].name):defaultHuntingSheet);
+  readonly linkedProduct=computed(()=>this.store.entries('products').find(row=>row.id===this.route.snapshot.queryParamMap.get('product')));
+  readonly linkedOrder=computed(()=>this.store.entries('orders').find(row=>row.id===this.route.snapshot.queryParamMap.get('order')));
+  readonly operationalRows=computed(()=>['orders','returns','expenses','movements','inventory','clients'].flatMap(collection=>this.store.entries(collection)));
+  readonly importMode=signal<'append'|'merge'|'replace'>('append');
+  readonly retainedImportColumns=signal<SheetColumn[]>([]);
+  readonly filterOperator=signal<'contains'|'equals'|'gte'|'lte'|'empty'>('contains');
+  readonly businessSummary=computed(()=>{
+    const rows=this.filtered().filter(row=>row.values['sheetSnapshot']!==true);
+    const currencies=[...new Set(rows.map(row=>enumValue(row.values['currency'])).filter(Boolean))];
+    return currencies.flatMap(currency=>{
+      const matching=rows.filter(row=>row.values['currency']===currency);
+      const values=matching.map(row=>this.collection()==='advertising'?number(row.values['spend']):
+        this.collection()==='orders'?outstandingCod(row.values):this.collection()==='inventory'?this.domainMetrics(row.values,row.id)['stockValue'] as number|null:null);
+      const valid=values.filter((value):value is number=>value!==null);
+      return valid.length?[{currency,amount:valid.reduce((a,b)=>a+b,0),partial:valid.length!==matching.length}]:[];
+    });
+  });
+  readonly summaryLabel=computed(()=>({advertising:'Recorded spend',orders:'Recorded outstanding COD',inventory:'Recorded stock value'} as Record<string,string>)[this.collection()]??'');
+  readonly offlineDraftsReady=signal('');
+  readonly draftError=signal('');
+  private draftBaseline='';
+  private draftWrite=Promise.resolve();
+  constructor(){
+    effect(()=>{
+      if(!this.store.ready())return;
+      const scope=this.scope();
+      const key='tradelens-sheet-drafts:'+scope;
+      this.offlineDraftsReady.set('');
+      void this.store.sheetDrafts<SheetDraft>(key).then(rows=>{
+        if(this.scope()!==scope)return;
+        this.draftBaseline=JSON.stringify(rows);
+        this.draftItems.update(current=>{
+          const staged=rows.filter(row=>row.scope===scope);
+          const active=current.filter(row=>row.scope===scope);
+          return active.length?current:[...current,...staged];
+        });
+        this.offlineDraftsReady.set(scope);
+      }).catch(error=>{this.draftError.set(errorText(error));this.offlineDraftsReady.set(scope);});
+    });
+    effect(()=>{
+      const scope=this.scope(), ready=this.offlineDraftsReady(), rows=this.changes();
+      if(ready!==scope)return;
+      const serialized=JSON.stringify(rows);
+      if(serialized===this.draftBaseline)return;
+      this.draftBaseline=serialized;
+      this.draftWrite=this.draftWrite.then(()=>this.store.saveSheetDrafts('tradelens-sheet-drafts:'+scope,rows))
+        .then(()=>this.draftError.set('')).catch(error=>{this.draftError.set(errorText(error));this.store.notify(error,true);});
+    });
+    effect(()=>{
+      const first=this.templates()[0];
+      this.templateChoice.set(first?.id??'ebay');
+    });
+  }
   readonly types=customKinds;
   readonly symbols=['+','-','*','/'] as const;
   readonly query=signal('');
@@ -72,6 +136,8 @@ export class HuntingSheet {
       if(this.applyImportDefaults())sheet.defaults={...this.sheet().defaults};
       const {header}=this.bestHeading(tab);
       const mapping=this.detectMapping(tab,header);
+      const extra=this.unmatchedColumns(tab,header,mapping);
+      sheet.columns=[...this.sheet().columns,...extra];
       const preview=this.previewRows({...state,tab:index,header,mapping},sheet,false);
       const unique=[...new Map(preview.valid.map(row=>[JSON.stringify(row.values),row])).values()];
       return [{index,sheet,preview,unique,mapping}];
@@ -79,6 +145,8 @@ export class HuntingSheet {
   });
   readonly importCurrency=signal('');
   readonly currencies=currencies;
+  readonly numeric=number;
+  readonly rowActions=signal('');
   readonly applyImportDefaults=signal(false);
   readonly fixes=signal<Record<string,Value>>({});
   readonly exportFormat=signal('xlsx');
@@ -87,14 +155,20 @@ export class HuntingSheet {
   readonly draftGrid=viewChild<ElementRef<HTMLElement>>('draftGrid');
 
   readonly sheetList=computed(()=>{
-    const saved=this.store.prefs().huntingSheets;
-    return saved.some(sheet=>sheet.id==='main')?saved:[defaultHuntingSheet,...saved];
+    const saved=this.store.prefs().huntingSheets.filter(sheet=>this.templates().some(template=>template.id===sheet.template));
+    const base=this.baseSheet();
+    const builtIns=this.moduleId()==='inventory-sheets'?[base,makeSheet('stock-purchases','default-stock-purchases','Inventory purchases')]:[base];
+    return [...builtIns.map(sheet=>saved.find(item=>item.id===sheet.id)??sheet),...saved.filter(sheet=>!builtIns.some(item=>item.id===sheet.id))];
   });
-  readonly sheet=computed(()=>this.sheetList().find(item=>item.id===this.store.prefs().huntingActive&&!item.archived)??this.sheetList()[0]);
+  readonly activeSheetId=computed(()=>this.module()?this.store.prefs().huntingModuleActive[this.moduleId()]:this.store.prefs().huntingActive);
+  readonly sheet=computed(()=>this.sheetList().find(item=>item.id===this.activeSheetId()&&!item.archived)??this.sheetList()[0]);
+  private activeChange(current:ReturnType<Workspace['prefs']>,id:string){
+    return this.module()?{huntingModuleActive:{...current.huntingModuleActive,[this.moduleId()]:id}}:{huntingActive:id};
+  }
   readonly collection=computed(()=>sheetTemplate(this.sheet().template).collection);
   readonly allColumns=computed(()=>{
     const columns=this.sheet().columns;
-    return [...columns,...templateColumns(this.sheet().template).filter(column=>
+    return [...columns,...this.retainedImportColumns(),...templateColumns(this.sheet().template).filter(column=>
       ['targetMargin','targetPrice','minimumProfitPrice','costingReviewed','sales','last30','soldListings'].includes(column.key)&&!columns.some(current=>current.key===column.key)
     ).map(column=>({...column,hidden:true}))];
   });
@@ -110,13 +184,20 @@ export class HuntingSheet {
   readonly previousDrafts=signal<SheetDraft[]|null>(null);
   readonly source=computed(()=>{
     const id=this.sheet().id;
-    return this.store.entries(this.collection()).filter(row=>membership(row)===id&&row.values['status']!=='Archived');
+    return this.store.sheetEntries(this.collection()).filter(row=>membership(row)===id&&row.values['status']!=='Archived');
   });
   readonly filtered=computed(()=>{
-    const query=this.query().trim().toLowerCase(), {filter,sort}=this.sheet(), columns=this.allColumns();
+    const query=this.query().trim().toLowerCase(), {filter,filters,sort}=this.sheet(), columns=this.allColumns();
     const includes=(value:unknown,needle:string)=>String(value??'').toLowerCase().includes(needle.toLowerCase());
     const entries=this.source().filter(row=>
-      (!query||columns.some(column=>includes(row.values[column.key],query)))&&(!filter?.value||includes(row.values[filter.key],filter.value)));
+      (!query||columns.some(column=>includes(row.values[column.key],query)))&&(!filter?.value||includes(row.values[filter.key],filter.value))&&(filters??[]).every(rule=>{
+        const value=row.values[rule.key];
+        if(rule.operator==='empty')return !hasValue(value);
+        if(rule.operator==='equals')return String(value??'').toLowerCase()===rule.value.toLowerCase();
+        if(rule.operator==='contains')return includes(value,rule.value);
+        const actual=number(value), expected=number(rule.value);
+        return actual!==null&&expected!==null&&(rule.operator==='gte'?actual>=expected:actual<=expected);
+      }));
     if(!sort)return entries.sort((a,b)=>b.created.localeCompare(a.created));
     return entries.sort((a,b)=>{
       const left=a.values[sort.key], right=b.values[sort.key];
@@ -132,7 +213,7 @@ export class HuntingSheet {
     const offset=(this.currentPage()-1)*25;
     return [...this.changes().filter(row=>!row.previous),...this.filtered().slice(offset,offset+25).map(row=>
       edited.get(row.id)??{id:row.id,scope:this.scope(),previous:row,values:row.values}
-    )].map(row=>({...row,currency:enumValue(row.values['currency'],'USD'),isDirty:edited.has(row.id),result:profit({...row.values,quantity:1})}));
+    )].map(row=>({...row,currency:enumValue(row.values['currency'],'USD'),isDirty:edited.has(row.id),result:this.sheetProfit(row.values),metrics:this.domainMetrics(row.values,row.id)}));
   });
   readonly activeImport=computed(()=>this.rawImport()?.scope===this.scope()?this.rawImport():null);
   readonly headers=computed(()=>this.activeImport()?.tabs[this.activeImport()!.tab]?.rows[this.activeImport()!.header]??[]);
@@ -142,7 +223,7 @@ export class HuntingSheet {
     if(!state)return {valid:[],errors:[],warnings:[],grid:[],inferredFee:false};
     const fixes=manual?this.fixes():{};
     const derive=manual?this.nameFromLinks():state.mapping.some(key=>['supplierUrl','url','competitorUrl'].includes(key));
-    const columns=this.editableColumns(), missing=columns.filter(column=>column.required&&!state.mapping.includes(column.key)&&!(column.key==='name'&&(derive||this.temporaryNames()))&&
+    const columns=manual?this.editableColumns():fieldsForImport(sheet.columns), missing=columns.filter(column=>column.required&&!state.mapping.includes(column.key)&&!(column.key==='name'&&(derive||this.temporaryNames()))&&
       !(this.applyImportDefaults()&&hasValue(sheet.defaults[column.key])));
     const grid:ImportGridRow[]=[];
     let inferredFee=false;
@@ -151,7 +232,7 @@ export class HuntingSheet {
     const tab=state.tabs[state.tab];
     const priceColumn=state.mapping.indexOf('price');
     const productFields=['name','supplierUrl','url','competitorUrl','cost','price'];
-    const hasProductFields=state.mapping.some(key=>productFields.includes(key));
+    const hasProductFields=this.collection()==='products'&&state.mapping.some(key=>productFields.includes(key));
     tab.rows.slice(state.header+1).forEach((row,index)=>{
       const mapped=Object.fromEntries(state.mapping.flatMap((key,position)=>key&&row[position]?[[key,row[position]]]:[]));
       const fields=hasProductFields?productFields:Object.keys(mapped);
@@ -200,11 +281,11 @@ export class HuntingSheet {
             if(detected)detectedCurrencies.add(detected);
           }
           if(hasValue(replacement)||cell.value!==null||cell.link){
-            const raw=replacement??columnValue(cell,column);
+            const raw=replacement??columnValue(cell,column,sheet.template==='pakistan');
             // Some worksheets use a link column for either a URL or the product title.
             if(deriveName&&values['name']&&key==='supplierUrl'&&!hasValue(replacement)&&!cell.link&&
               typeof raw==='string'&&!/^(?:[a-z]+:\/\/|www\.)/i.test(raw))continue;
-            values[key]=parseSheetValue(column,raw);
+            values[key]=column.relation?this.importRelation(column,raw):parseSheetValue(column,raw);
             delete values[defaultsKey(sheet.id,key)];
           }
         }
@@ -219,6 +300,7 @@ export class HuntingSheet {
           values['currency']=[...detectedCurrencies][0];
           delete values[defaultsKey(sheet.id,'currency')];
         }
+        this.clearForeignDefaults(values,sheet);
         const cost=number(values['cost']);
         const delivered=number(values['deliveredCost']);
         const afterTax=number(values['landedWithTax']);
@@ -231,8 +313,12 @@ export class HuntingSheet {
           values['name']='Unidentified item · '+tab.name+' · row '+line;
           values['status']='Draft';
         }
-        this.validate(values);
-        const result=profit({...values,quantity:1});
+        this.validate(values,columns);
+        if(this.collection()==='returns'&&values['resolution']==='Resolved')
+          throw new Error('Import this return as Pending, then resolve it after reviewing the linked order.');
+        if(this.collection()==='orders'&&values['item']&&['Dispatched','Delivered','Returned','Returned to Origin','Refunded'].includes(String(values['status'])))
+          throw new Error('Import as Pending without posting stock. Review the item and update the status after import.');
+        const result=this.sheetProfit(values);
         if(result){
           const notes:string[]=[];
           const currency=String(values['currency']??'USD');
@@ -267,7 +353,7 @@ export class HuntingSheet {
   mappingLabel(key:string){return key==='ambiguousFee'?'Marketplace fee':this.allColumns().find(column=>column.key===key)?.label??key;}
   importedMetric(column:SheetColumn,row:ImportGridRow) {
     if(column.key==='marketplaceFee'&&row.fee!==undefined)return row.fee+' (choose unit)';
-    return this.displayMetric(column,row.values,row.error?null:profit({...row.values,quantity:1}),enumValue(row.values['currency'],'USD'));
+    return this.displayMetric(column,row.values,row.error?null:this.sheetProfit(row.values),enumValue(row.values['currency'],'USD'));
   }
   importedValue(column:SheetColumn,row:ImportGridRow) {
     const value=row.values[column.key];
@@ -279,6 +365,8 @@ export class HuntingSheet {
   }
   cancelImport() {
     this.rawImport.set(null);
+    this.retainedImportColumns.set([]);
+    this.importMode.set('append');
     this.batchTabs.set([]);
     this.temporaryNames.set(false);
     this.page.set(1);
@@ -291,23 +379,26 @@ export class HuntingSheet {
     try {
       await this.store.settings(current=>({
         huntingSheets:[...current.huntingSheets.filter(item=>item.id!==sheet.id),sheet],
-        ...(activate?{huntingActive:sheet.id}:{}),
+        ...(activate?this.activeChange(current,sheet.id):{}),
       }));
     } catch(error){this.store.notify(error,true);throw error;}
   }
   async selectSheet(id:string) {
     if(this.saving()||this.spreadsheetBusy())return;
-    await this.store.settings({huntingActive:id}).catch(error=>this.store.notify(error,true));
+    await this.draftWrite;
+    await this.store.settings(current=>this.activeChange(current,id)).catch(error=>this.store.notify(error,true));
     this.page.set(1);this.query.set('');this.selected.set([]);this.editing.set(null);this.panel.set('');
   }
   async createSheet(duplicate=false,includeRecords=false) {
     const name=this.sheetName().trim();
     if(!name){this.store.notify('Enter a sheet name.',true);return;}
     const id=crypto.randomUUID();
-    const sheet=duplicate?{...structuredClone(this.sheet()),id,name}:makeSheet(this.templateChoice(),id,name);
+    const saved=this.savedTemplates().find(template=>'saved:'+template.id===this.templateChoice());
+    const base=duplicate?this.sheet():saved;
+    const sheet=base?{...structuredClone(base),id,name}:makeSheet(this.templateChoice(),id,name);
     const records=includeRecords?this.source().map(row=>this.transferRecord(row,id,true)):[];
     const operation=await this.updateSheets(current=>({
-      huntingSheets:[...current.huntingSheets,{...sheet,archived:false}],huntingActive:id,
+      huntingSheets:[...current.huntingSheets,{...sheet,archived:false}],...this.activeChange(current,id),
     }),records);
     if(operation){this.sheetName.set('');await this.selectSheet(id);}
   }
@@ -318,6 +409,7 @@ export class HuntingSheet {
       // Transferred values become explicit so another sheet cannot silently change them.
       delete values[key];
     }
+    if(copy&&effectCollections.includes(row.collection))values['sheetSnapshot']=true;
     return copy?createEntry(row.collection,values):{...row,values};
   }
   async transferRows(copy:boolean) {
@@ -331,13 +423,13 @@ export class HuntingSheet {
   }
   async deleteSheet() {
     const sheet=this.sheet();
-    if(sheet.id==='main'||this.changes().length||!confirm('Delete '+sheet.name+'? Its records will be kept in the Product Database or their original record module.'))return;
-    if(await this.updateSheets(current=>({huntingSheets:current.huntingSheets.filter(item=>item.id!==sheet.id),huntingActive:'main'})))await this.selectSheet('main');
+    if(sheet.id===this.baseSheet().id||this.changes().length||!confirm('Delete '+sheet.name+'? Its records will be kept in the Product Database or their original record module.'))return;
+    if(await this.updateSheets(current=>({huntingSheets:current.huntingSheets.filter(item=>item.id!==sheet.id),...this.activeChange(current,this.baseSheet().id)})))await this.selectSheet(this.baseSheet().id);
   }
-  private async updateSheets(settings:Parameters<Workspace['settings']>[0]|undefined,rows:Entry[]=[]){
+  private async updateSheets(settings:Parameters<Workspace['settings']>[0]|undefined,rows:Entry[]=[],remove:Entry[]=[]){
     if(this.saving())return false;
     this.saving.set(true);
-    try {await this.store.updateHuntingSheet(settings,rows);return true;}
+    try {await this.store.updateHuntingSheet(settings,rows,remove);return true;}
     catch(error){this.store.notify(error,true);return false;}
     finally{this.saving.set(false);}
 
@@ -348,10 +440,10 @@ export class HuntingSheet {
     try {await this.persistSheet({...this.sheet(),name});this.sheetName.set('');}catch{}
   }
   async archiveSheet(sheet:HuntingConfig) {
-    if(sheet.id==='main')return;
+    if(sheet.id===this.baseSheet().id)return;
     try {
       await this.persistSheet({...sheet,archived:!sheet.archived});
-      if(sheet.id===this.store.prefs().huntingActive)await this.selectSheet('main');
+      if(sheet.id===this.activeSheetId())await this.selectSheet(this.baseSheet().id);
     } catch {}
   }
   togglePanel(panel:ReturnType<typeof this.panel>) {
@@ -362,6 +454,19 @@ export class HuntingSheet {
   }
   editColumn(index:number,key:keyof SheetColumn,value:unknown) {
     this.editing.update(state=>state&&{...state,columns:state.columns.map((column,i)=>i===index?{...column,[key]:value}:column)});
+  }
+  removeColumn(index:number){
+    const column=this.editing()?.columns[index];
+    if(!column?.key.startsWith('custom_')||!confirm('Remove this custom column from the layout? Values remain in existing records and backups.'))return;
+    this.editing.update(sheet=>sheet&&{...sheet,columns:sheet.columns.filter((_,position)=>position!==index)});
+  }
+  async saveTemplate(){
+    const name=this.templateName().trim();
+    if(!name)return;
+    const template={...structuredClone(this.sheet()),id:crypto.randomUUID(),name,filter:undefined,filters:undefined,sort:undefined,archived:false};
+    await this.store.settings(current=>({huntingTemplates:[...current.huntingTemplates,template]})).then(()=>{
+      this.templateName.set('');this.store.notify('Template saved without records.');
+    }).catch(error=>this.store.notify(error,true));
   }
   editFormula(index:number,key:'left'|'right'|'operator',value:string) {
     const column=this.editing()?.columns[index];
@@ -394,11 +499,29 @@ export class HuntingSheet {
   chooseDefault(key:string) {
     this.defaultKey.set(key);
     this.defaultValue.set(this.sheet().defaults[key]??null);
-    this.selectedDefaultMode.set(['marketRate','adRate'].includes(key)?'matching':'future');
+    this.selectedDefaultMode.set(this.module()||this.sheet().template==='pakistan'||['marketRate','adRate'].includes(key)?'matching':'future');
   }
   newValues(includeDefaults=true,sheet=this.sheet()):Values {
     const prefs=this.store.prefs(), template=sheetTemplate(sheet.template);
-    const values:Values={[membershipKey]:sheet.id,currency:prefs.currency,market:prefs.market,platform:template.platform??prefs.platform,targetMargin:prefs.targetMargin,status:template.filter?.key==='status'?template.filter.value:'Draft'};
+    const values:Values={[membershipKey]:sheet.id,currency:template.defaults?.['currency']??prefs.currency,
+      market:template.defaults?.['market']??prefs.market,platform:template.defaults?.['platform']??template.platform??prefs.platform,targetMargin:prefs.targetMargin};
+    if(template.collection==='products'){values['status']='Draft';}
+    if(['pakistan','domestic-costing','international-costing','dropship-costing'].includes(template.id)){
+      values['investmentBasis']='Total cost';
+      values['feeBase']='Total revenue';
+    }
+    if(template.collection==='financial-periods'&&template.id!=='product-pnl'&&!template.id.endsWith('-blank')){
+      const start=new Date(), end=new Date();
+      if(template.id==='weekly-pnl'){
+        start.setDate(start.getDate()-(start.getDay()+6)%7);
+        end.setTime(start.getTime());end.setDate(end.getDate()+6);
+      }
+      if(template.id==='monthly-pnl'){
+        start.setDate(1);
+        end.setMonth(end.getMonth()+1,0);
+      }
+      values['start']=dateOnly(start);values['date']=dateOnly(end);
+    }
     if(includeDefaults)for(const [key,value] of Object.entries(sheet.defaults)){
       if(!hasValue(value))continue;
       values[key]=value;
@@ -414,8 +537,12 @@ export class HuntingSheet {
       const previous=sheet.defaults[key];
       const mode=this.selectedDefaultMode();
       const marker=defaultsKey(sheet.id,key);
+      const baseCurrency=sheet.defaults['currency']??this.newValues(false,sheet)['currency'];
+      if(column.kind==='currency'&&mode!=='matching'&&mode!=='future'&&this.source().some(row=>
+        (mode==='all'||this.selected().includes(row.id))&&row.values['currency']!==baseCurrency))
+        throw new Error('Select only records in the sheet currency before applying a money default.');
       const targets=this.source().filter(row=>mode==='all'||(mode==='selected'&&this.selected().includes(row.id))||
-        (mode==='matching'&&(row.values[marker]===JSON.stringify(row.values[key])&&
+        (mode==='matching'&&(column.kind!=='currency'||row.values['currency']===baseCurrency)&&(row.values[marker]===JSON.stringify(row.values[key])&&
           (!hasValue(previous)||row.values[key]===previous)||!hasValue(previous)&&!hasValue(row.values[key]))));
       if(targets.length&&mode!=='matching'&&!confirm('Apply this default to '+targets.length+' saved records?'))return;
       const rows=targets.map(entry=>({...entry,values:{...entry.values,[key]:value,[marker]:JSON.stringify(value)}}));
@@ -453,6 +580,14 @@ export class HuntingSheet {
   async filterRows() {
     try{await this.persistSheet({...this.sheet(),filter:{key:this.filterKey(),value:this.filterValue().trim()}});this.page.set(1);}catch{}
   }
+  async addFilter(){
+    const rule={key:this.filterKey(),operator:this.filterOperator(),value:this.filterValue().trim()};
+    if(rule.operator!=='empty'&&!rule.value)return;
+    try{await this.persistSheet({...this.sheet(),filters:[...(this.sheet().filters??[]),rule]});this.page.set(1);}catch{}
+  }
+  async removeFilter(index:number){
+    try{await this.persistSheet({...this.sheet(),filters:this.sheet().filters?.filter((_,position)=>position!==index)});this.page.set(1);}catch{}
+  }
   async sortBy(key:string) {
     const sort=this.sheet().sort;
     try{await this.persistSheet({...this.sheet(),sort:{key,descending:sort?.key===key?!sort.descending:false}});this.page.set(1);}catch{}
@@ -468,13 +603,36 @@ export class HuntingSheet {
     return this.changes().find(item=>item.id===row.id)??{id:row.id,scope:this.scope(),previous:row,values:row.values};
   }
   add(values=this.newValues()) {
+    if(this.offlineDraftsReady()!==this.scope())return;
     const id=crypto.randomUUID();
     this.draftItems.update(drafts=>[{id,scope:this.scope(),values},...drafts]);
     requestAnimationFrame(()=>this.draftGrid()?.nativeElement.querySelector<HTMLElement>('[data-row="'+id+'"] [data-column="name"]')?.focus());
   }
+  addLinked(){
+    const product=this.linkedProduct(),order=this.linkedOrder();
+    const values=this.newValues();
+    if(order&&this.collection()==='returns'){
+      this.add({...values,order:order.id,product:order.values['product']??null,currency:order.values['currency']??values['currency'],date:dateOnly()});
+    }else if(product){
+      const details:Values=this.collection()==='quotes'?{
+        name:product.values['name']+' · costing',currency:product.values['currency']??values['currency'],price:product.values['price']??null,
+      }:{};
+      this.add({...values,...details,product:product.id,...(this.collection()==='inventory'?{name:product.values['name'],sku:product.values['sku']??null,
+        supplier:product.values['supplier']??null,currency:product.values['currency']??values['currency'],
+        cost:this.sheetProfit(product.values)?.landedPerUnit??null}:{})});
+    }
+  }
+  async removeRow(row:SheetDraft){
+    if(!row.previous||!confirm('Delete '+row.values['name']+'?'))return;
+    this.saving.set(true);
+    try{await this.store.remove(row.previous);this.toggleSelection(row.id,false);this.store.notify('Record deleted.');}
+    catch(error){this.store.notify(error,true);}
+    finally{this.saving.set(false);}
+  }
+  relationOptions(column:SheetColumn){return this.store.entries(column.relation??'').filter(row=>!row.values['originProduct']);}
   duplicate(row:SheetDraft) {
     const values=Object.fromEntries(Object.entries(row.values).filter(([key])=>!key.startsWith('sheetDefault_')));
-    this.add({...values,name:enumValue(values['name'])+' (copy)'});
+    this.add({...values,name:enumValue(values['name'])+' (copy)',...(effectCollections.includes(this.collection())?{sheetSnapshot:true}:{})});
   }
   updateDraft(row:SheetDraft) {
     this.draftItems.update(drafts=>drafts.some(item=>item.id===row.id)?drafts.map(item=>item.id===row.id?row:item):[...drafts,row]);
@@ -485,18 +643,33 @@ export class HuntingSheet {
     let value=raw;
     if(!hasValue(raw))value=null;
     else if(['number','currency','percentage'].includes(column.kind))value=typeof raw==='string'?Number(raw):raw;
+    const sheet=this.sheet();
     const values={...row.values,[key]:value};
-    delete values[defaultsKey(this.sheet().id,key)];
+    delete values[defaultsKey(sheet.id,key)];
+    if(key==='currency')this.clearForeignDefaults(values,sheet);
     const matches=row.previous&&Object.keys({...values,...row.previous.values}).every(key=>(values[key]??null)===(row.previous?.values[key]??null));
     if(matches)this.discard(row.id);
     else this.updateDraft({...row,values,error:undefined});
+  }
+  private clearForeignDefaults(values:Values,sheet:HuntingConfig){
+    const currency=sheet.defaults['currency']??this.newValues(false,sheet)['currency'];
+    if(values['currency']===currency)return;
+    for(const column of sheet.columns.filter(item=>item.kind==='currency')){
+      const marker=defaultsKey(sheet.id,column.key);
+      if(values[marker]===JSON.stringify(values[column.key])){
+        delete values[marker];
+        values[column.key]=null;
+      }
+    }
   }
   resetSelectedDefaults() {
     const key=this.defaultKey();
     const value=this.sheet().defaults[key];
     if(!hasValue(value))return;
     const marker=defaultsKey(this.sheet().id,key);
-    for(const entry of this.source().filter(row=>this.selected().includes(row.id))){
+    const moneyDefault=this.defaultColumn()?.kind==='currency';
+    const currency=this.sheet().defaults['currency']??this.newValues(false)['currency'];
+    for(const entry of this.source().filter(row=>this.selected().includes(row.id)&&(!moneyDefault||row.values['currency']===currency))){
       const draft=this.asDraft(entry);
       this.updateDraft({...draft,values:{...draft.values,[key]:value,[marker]:JSON.stringify(value)},error:undefined});
     }
@@ -508,7 +681,7 @@ export class HuntingSheet {
     return this.rows().map(row=>row.values[key]).find(hasValue)??null;
   }
   defaultState(row:SheetDraft,key:string) {
-    if(!['marketRate','adRate'].includes(key)||!hasValue(this.sheet().defaults[key]))return '';
+    if(!hasValue(this.sheet().defaults[key]))return '';
     return row.values[defaultsKey(this.sheet().id,key)]===JSON.stringify(row.values[key])?'Sheet default':'Individual value';
   }
   discard(id:string) {this.draftItems.update(drafts=>drafts.filter(row=>row.id!==id));}
@@ -542,12 +715,13 @@ export class HuntingSheet {
         const prior=visible[offset+index];
         const values={...(prior?.values??this.newValues()),...Object.fromEntries(patch)};
         patch.forEach(([field])=>delete values[defaultsKey(this.sheet().id,field)]);
+        if(patch.some(([field])=>field==='currency'))this.clearForeignDefaults(values,this.sheet());
         this.updateDraft({id:prior?.id??crypto.randomUUID(),scope:this.scope(),previous:prior?.previous,values});
       });
     } catch(error){event.preventDefault();this.store.notify(error,true);}
   }
-  validate(values:Values) {
-    for(const column of this.editableColumns()){
+  validate(values:Values,columns=this.editableColumns()) {
+    for(const column of columns){
       if(column.required&&!hasValue(values[column.key]))throw new Error('Enter '+column.label+'.');
       if(hasValue(values[column.key]))values[column.key]=parseSheetValue(column,values[column.key]);
     }
@@ -557,6 +731,11 @@ export class HuntingSheet {
   }
   async save(rows:SheetDraft[]) {
     if(this.saving()||!rows.length)return;
+    if(this.store.mode()==='cloud'&&!this.store.online()){
+      await this.draftWrite;
+      if(!this.draftError())this.store.notify('Drafts saved on this device. Reconnect and select Save changes to sync.');
+      return;
+    }
     this.saving.set(true);
     let saved=0;
     try {
@@ -565,14 +744,14 @@ export class HuntingSheet {
         try {
           const values={...row.values,[membershipKey]:this.sheet().id};
           this.validate(values);
-          await this.store.save(this.collection(),values,row.previous);
+          await this.store.save(this.collection(),values,row.previous,undefined,row.id);
           this.discard(row.id);saved++;
         } catch(error) {
           this.updateDraft({...row,error:errorText(error)});
           this.store.notify(error,true);
         }
       }
-      if(saved){this.previousDrafts.set(null);if(saved===rows.length)this.store.notify(saved===1?'Product saved.':saved+' records saved.');}
+      if(saved){this.previousDrafts.set(null);if(saved===rows.length)this.store.notify(saved===1?(this.collection()==='products'?'Product saved.':'Record saved.'):saved+' records saved.');}
     } finally {this.saving.set(false);}
   }
 
@@ -612,7 +791,9 @@ export class HuntingSheet {
   setHeader(header:number) {
     const state=this.activeImport();
     if(!state||!Number.isInteger(header)||header<0||header>=state.tabs[state.tab].rows.length)return;
-    const mapping=this.detectMapping(state.tabs[state.tab],header);
+    this.retainedImportColumns.set([]);
+    const tab=state.tabs[state.tab],mapping=this.detectMapping(tab,header);
+    this.retainedImportColumns.set(this.unmatchedColumns(tab,header,mapping));
     this.rawImport.set({...state,header,mapping});
     this.page.set(1);
     this.nameFromLinks.set(this.collection()==='products'&&!mapping.includes('name')&&mapping.some(key=>['supplierUrl','url','competitorUrl'].includes(key)));
@@ -637,6 +818,42 @@ export class HuntingSheet {
   }
   mapImport(index:number,key:string) {
     this.rawImport.update(state=>state&&{...state,mapping:state.mapping.map((old,i)=>i===index?key:old===key?'':old)});
+  }
+  private unmatchedColumns(tab:IncomingTab,header:number,mapping:string[]){
+    const extras:SheetColumn[]=[];
+    const used=new Set(this.sheet().columns.map(column=>normalizeHeader(column.label)));
+    const computedHeaders=new Set(this.sheet().columns.filter(column=>column.kind==='output').map(column=>normalizeHeader(column.label)));
+    for(const [index,cell] of (tab.rows[header]??[]).entries()){
+      const label=enumValue(cell.value).trim();
+      if(!label||mapping[index]||computedHeaders.has(normalizeHeader(label)))continue;
+      const key='custom_'+crypto.randomUUID();
+      const samples=tab.rows.slice(header+1).map(row=>row[index]).filter(cell=>cell&&(hasValue(cell.value)||cell.link));
+      const kind=samples.length&&samples.every(cell=>cell.link||(typeof cell.value==='string'&&/^https?:/i.test(cell.value)))?'url':
+        samples.length&&samples.every(cell=>typeof cell.value==='number')?'number':'text';
+      let unique=label, suffix=2;
+      while(used.has(normalizeHeader(unique)))unique=label+' ('+suffix+++')';
+      used.add(normalizeHeader(unique));
+      mapping[index]=key;
+      extras.push({key,label:unique,kind});
+    }
+    return extras;
+  }
+  retainUnmatched(){
+    const state=this.activeImport();
+    if(!state)return;
+    const mapping=[...state.mapping];
+    this.retainedImportColumns.update(columns=>[...columns,...this.unmatchedColumns(state.tabs[state.tab],state.header,mapping)]);
+    this.rawImport.set({...state,mapping});
+  }
+  private importRelation(column:SheetColumn,value:Value) {
+    if(!hasValue(value))return null;
+    const needle=String(value).trim().toLowerCase();
+    const options=this.relationOptions(column);
+    const exact=options.find(row=>row.id===needle);
+    if(exact)return exact.id;
+    const matches=options.filter(row=>['name','sku'].some(key=>enumValue(row.values[key]).trim().toLowerCase()===needle));
+    if(matches.length===1)return matches[0].id;
+    throw new Error('Use a valid and unique '+column.label+' ID, name or SKU.');
   }
   async customFromImport(index:number) {
     const label=enumValue(this.headers()[index]?.value);
@@ -682,7 +899,7 @@ export class HuntingSheet {
   async importBatch() {
     const plan=this.batchPreview();
     if(!plan.length||this.spreadsheetBusy()||this.saving()||this.changes().length)return;
-    const sheets=plan.map(item=>({...item.sheet,id:crypto.randomUUID(),columns:structuredClone(this.sheet().columns)}));
+    const sheets=plan.map(item=>({...item.sheet,id:crypto.randomUUID(),columns:structuredClone(item.sheet.columns)}));
     const rows=plan.flatMap((item,index)=>item.unique.map(row=>{
       const values:Values={...row.values,[membershipKey]:sheets[index].id};
       for(const field of Object.keys(values).filter(key=>key.startsWith('sheetDefault_'+item.sheet.id+'_'))){
@@ -695,7 +912,7 @@ export class HuntingSheet {
     const errors=plan.reduce((count,item)=>count+item.preview.errors.length,0);
     const duplicates=plan.reduce((count,item)=>count+item.preview.valid.length-item.unique.length,0);
     if(await this.updateSheets(current=>({
-      huntingSheets:[...current.huntingSheets,...sheets],huntingActive:sheets[0].id,
+      huntingSheets:[...current.huntingSheets,...sheets],...this.activeChange(current,sheets[0].id),
     }),rows)){
       this.cancelImport();
       await this.selectSheet(sheets[0].id);
@@ -713,11 +930,96 @@ export class HuntingSheet {
         const value=row.values[column.key];
         return hasValue(value)?typeof value==='string'?value.trim():value:null;
       })]):row.id;
-      const saved=await this.store.importSpreadsheet(preview.valid,key);
+      const mode=this.importMode();
+      const valid=[...new Map(preview.valid.map(row=>[key(row),row])).values()];
+      const active=this.sheet();
+      const importedColumns=this.retainedImportColumns().filter(column=>this.activeImport()?.mapping.includes(column.key));
+      const settings:Parameters<Workspace['settings']>[0]|undefined=importedColumns.length?current=>({
+        huntingSheets:[...current.huntingSheets.filter(item=>item.id!==active.id),{...active,columns:[...active.columns,...importedColumns]}],
+      }):undefined;
+      let saved=0;
+      if(mode==='append'&&!settings)saved=await this.store.importSpreadsheet(preview.valid,key);
+      else {
+        if(mode==='replace'&&preview.errors.length)throw new Error('Correct all errors before replacing the sheet.');
+        if(mode!=='append'&&!confirm(mode==='replace'?'Replace the records in '+active.name+' with this workbook?':'Merge matching records into '+active.name+'?'))return;
+        const existing=this.source();
+        const signatures=new Set(existing.map(key));
+        const identity=(row:Entry)=>enumValue(row.values['sku']||row.values['name']).trim().toLowerCase();
+        const incomingIds=new Set<string>();
+        const rows=mode==='merge'?valid.map(row=>{
+          const id=identity(row), matches=existing.filter(candidate=>identity(candidate)===id);
+          if(incomingIds.has(id)||matches.length>1)throw new Error('Multiple rows share the same SKU or reference. Correct them before merging.');
+          incomingIds.add(id);
+          if(!matches.length)return row;
+          const incoming=Object.fromEntries(Object.entries(row.values).filter(([field,value])=>
+            field!=='status'&&value!==null&&this.activeImport()?.mapping.includes(field)));
+          const values={...matches[0].values,...incoming};
+          for(const field of Object.keys(incoming))delete values[defaultsKey(active.id,field)];
+          return {...matches[0],values};
+        }):mode==='replace'?valid:valid.filter(row=>!signatures.has(key(row)));
+        await this.store.updateHuntingSheet(settings,rows,mode==='replace'?existing:[]);
+        saved=rows.length;
+      }
       this.store.notify((saved?saved+' imported, ':'No records added. ')+(preview.valid.length-saved)+' duplicates skipped.'+(preview.errors.length?' '+preview.errors.length+' invalid rows skipped.':''));
       this.cancelImport();
     }catch(error){this.store.notify(error,true);}
     finally{this.spreadsheetBusy.set(false);}
+  }
+  async decide(row:SheetDraft,status:'Approved'|'Rejected'|'Researching'){
+    if(!row.previous||!confirm(status==='Researching'?'Return this product to research?':status+' is a recorded business decision. Continue?'))return;
+    const original=this.store.entries('products').find(item=>item.id===(row.values['originProduct']??row.id));
+    if(!original)return;
+    if(status==='Approved'&&this.store.assessResearch(original.values,original.id).verdict==='Compliance or risk review required'){
+      this.store.notify('Resolve the linked risk or failed compliance before approving.',true);return;
+    }
+    const now=dateOnly();
+    const originalValues={...original.values,status};
+    const boards=this.store.sheetEntries('products').filter(item=>item.values['originProduct']===original.id&&item.values['status']!=='Archived');
+    const changes:Entry[]=[{...original,values:originalValues}];
+    if(status==='Researching'){
+      changes.push(...boards.map(item=>({...item,values:{...item.values,status:'Archived'}})));
+    }else{
+      const existing=boards.find(item=>item.values['status']===status);
+      changes.push(...boards.filter(item=>item!==existing).map(item=>({...item,values:{...item.values,status:'Archived'}})));
+      if(!existing){
+        const data={...originalValues} as Values;
+        delete data['attachment'];
+        const values:Values={...data,originProduct:original.id,[membershipKey]:status==='Approved'?'default-approved-products':'default-rejected-products',
+          [status==='Approved'?'approvedOn':'rejectedOn']:now};
+        for(const key of Object.keys(values).filter(key=>key.startsWith('sheetDefault_')))delete values[key];
+        changes.push(createEntry('products',values));
+      }
+    }
+    if(await this.updateSheets(undefined,changes)){
+      this.rowActions.set('');
+      this.store.notify(status==='Researching'?'Returned to research.':status+' decision saved.');
+    }
+  }
+  sheetProfit(values:Values){
+    const modeled=['pakistan','domestic-costing','international-costing','dropship-costing'].includes(this.sheet().template);
+    return profit({...values,quantity:1,...(modeled?{investmentBasis:'Total cost',feeBase:'Total revenue'}:{})});
+  }
+  domainMetrics(values:Values,id?:string):Values{
+    const collection=this.collection();
+    if(collection==='inventory'&&id){
+      const stock={id,collection,values,created:'',updated:''};
+      return {...stockMetrics(stock,this.store.entries('movements'),this.store.stock(id))};
+    }
+    if(collection==='advertising')return advertisingMetrics(values);
+    if(collection==='orders')return {outstanding:outstandingCod(values),settlementIdentity:values['settlementId']??null};
+    if(collection==='financial-periods')return financialPeriod(values,this.operationalRows())??{};
+    if(collection==='suppliers')return {age:storeAgeMonths(values['opened'])};
+    if(collection==='competitors')return {deliveredPrice:competitorAssessment(values).delivered};
+    if(collection==='products'||collection==='quotes'){
+      const result=this.sheetProfit(values),assessment=this.store.assessResearch(values,id);
+      const quantity=number(values['purchaseQuantity']);
+      const invested=result&&quantity!==null?result.landedPerUnit*quantity:null;
+      return {inventoryCapital:invested,landedBatch:invested,completeness:assessment.completeness,
+        verdict:assessment.verdict,financialStatus:!result?'Enter price and cost':result.unit<=0?'Estimated loss or break-even':
+          result.margin===null||result.margin<(number(values['targetMargin'])??this.store.prefs().targetMargin)?'Below target margin':
+          costsReviewed(values,result)?'Meets target margin':'Meets target · preliminary'};
+    }
+    return {};
   }
   metricHint(key:string){
     return ({
@@ -737,7 +1039,9 @@ export class HuntingSheet {
     const hint=this.metricHint(column.key);
     return result&&!column.formula?hint+' '+(costsReviewed(values,result)?'Costs reviewed.':'Preliminary estimate. Review applicable costs.') : hint;
   }
-  metric(column:SheetColumn,values:Values,result:ReturnType<typeof profit>):number|null {
+  metric(column:SheetColumn,values:Values,result:ReturnType<typeof profit>,metrics=this.domainMetrics(values),id?:string):Value {
+    if(column.key==='recordId')return id??null;
+    if(Object.hasOwn(metrics,column.key))return metrics[column.key];
     if(column.formula){
       const a=number(values[column.formula.left]),b=number(values[column.formula.right]);
       if(a===null||b===null)return null;
@@ -756,15 +1060,18 @@ export class HuntingSheet {
       case 'roi':return result.roi;
       case 'breakEven':return result.breakEven;
       case 'targetPrice':return result.targetPrice;
+      case 'maxAcquisition':return result.maxAcquisition;
+      case 'estimatedRoas':return result.estimatedRoas;
       case 'minimumProfitPrice':return result.minimumProfitPrice;
       default:return null;
     }
   }
-  displayMetric(column:SheetColumn,values:Values,result:ReturnType<typeof profit>,currency:string) {
-    const value=this.metric(column,values,result);
-    if(value===null)return '—';
-    if(['roi','margin'].includes(column.key))return value.toFixed(2)+'%';
-    return column.formula?value.toLocaleString(undefined,{maximumFractionDigits:4}):amount(value,currency);
+  displayMetric(column:SheetColumn,values:Values,result:ReturnType<typeof profit>,currency:string,metrics?:Values,id?:string) {
+    const value=this.metric(column,values,result,metrics,id);
+    if(value===null)return this.module()||this.sheet().template==='pakistan'?'N/A':'—';
+    if(typeof value!=='number')return String(value);
+    if(column.format==='percent'||['roi','margin'].includes(column.key))return value.toFixed(2)+'%';
+    return column.formula||column.format==='number'?value.toLocaleString(undefined,{maximumFractionDigits:4}):amount(value,currency);
   }
   async exportWorkbook(blank=false) {
     if(this.spreadsheetBusy())return;
@@ -774,9 +1081,9 @@ export class HuntingSheet {
     const columns=this.exportFields()==='all'&&!blank?this.allColumns():this.columns();
     this.spreadsheetBusy.set(true);
     try {
-      const data=source.map(({values})=>{
-        const result=profit({...values,quantity:1});
-        return columns.map(column=>column.kind==='output'?this.metric(column,values,result):values[column.key]??null);
+      const data=source.map(({values,id})=>{
+        const result=this.sheetProfit(values);
+        return columns.map(column=>column.kind==='output'?this.metric(column,values,result,this.domainMetrics(values,id),id):values[column.key]??null);
       });
       await exportHuntingFile(blank?'xlsx':this.exportFormat(),blank?'tradelens-hunting-template':'tradelens-hunting-sheet',columns,data,source);
     }catch(error){this.store.notify(error,true);}
@@ -795,7 +1102,7 @@ export class HuntingSheet {
       if(control){event.preventDefault();control.focus();}
     }
   }
-  canLeave(){return !this.saving()&&(!this.draftItems().length||confirm('Leave the Hunting Sheet and discard unsaved changes?'));}
+  canLeave(){return !this.saving()&&(!this.draftError()||confirm('Leave with drafts the browser could not save?'));}
   @HostListener('window:beforeunload',['$event'])
-  beforeUnload(event:BeforeUnloadEvent){if(this.draftItems().length||this.saving())event.preventDefault();}
+  beforeUnload(event:BeforeUnloadEvent){if(this.draftError()||this.saving())event.preventDefault();}
 }

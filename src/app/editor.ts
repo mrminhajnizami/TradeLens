@@ -1,4 +1,4 @@
-import { defaultHuntingSheet, sheetTemplate } from './sheet-config';
+import { defaultHuntingSheet, makeSheet, sheetTemplate } from './sheet-config';
 import { UrlInput } from './url-input';
 import { Component, DestroyRef, HostListener, computed, effect, inject, input, signal } from '@angular/core';
 import { DatePipe } from '@angular/common';
@@ -6,7 +6,7 @@ import { FormControl, FormRecord, ReactiveFormsModule } from '@angular/forms';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { LucideAngularModule } from 'lucide-angular';
 import { Workspace } from './workspace';
-import { amount, enumValue, currencyFor, type Entry, type Value, type Values } from './model';
+import { amount, dateOnly, enumValue, currencyFor, type Entry, type Value, type Values } from './model';
 import { allFields, schemas, type Field } from './schema';
 import { competitorAssessment, productPrefill, qualityLabel, supplierAssessment } from './decision';
 import { adMetrics, profit } from './finance';
@@ -21,7 +21,7 @@ export class Editor {
   private readonly router = inject(Router);
   private readonly route = inject(ActivatedRoute);
   readonly schema = computed(()=>schemas[this.collection()]);
-  readonly row = computed(()=>this.store.entries(this.collection()).find(row=>row.id===this.id()));
+  readonly row = computed(()=>this.store.sheetEntries(this.collection()).find(row=>row.id===this.id()));
   readonly advanced = signal(false);
   readonly form = new FormRecord<FormControl<Value>>({});
   readonly values = signal<Values>({});
@@ -85,7 +85,7 @@ export class Editor {
           status:this.collection()==='tasks'?'Open':'Draft',targetMargin:preferences.targetMargin};
         const params = this.route.snapshot.queryParamMap;
         const sheetId=params.get('sheet');
-        const sheet=preferences.huntingSheets.find(item=>item.id===sheetId)??(sheetId==='main'?defaultHuntingSheet:undefined);
+        const sheet=preferences.huntingSheets.find(item=>item.id===sheetId)??(sheetId==='main'?defaultHuntingSheet:sheetId==='default-stock-purchases'?makeSheet('stock-purchases',sheetId,'Inventory purchases'):undefined);
         if(this.id()==='new'&&sheet&&!sheet.archived&&sheetTemplate(sheet.template).collection===this.collection()){
           defaults['huntingSheetId']=sheet.id;
           for(const [field,value] of Object.entries(sheet.defaults)){
@@ -95,6 +95,15 @@ export class Editor {
           }
         }
         for (const key of ['product','supplier','item']) if (params.has(key)) defaults[key]=params.get(key);
+        if(this.id()==='new'&&sheet?.template==='stock-purchases'&&defaults['item']){
+          const inventory=this.store.entries('inventory').find(row=>row.id===defaults['item']);
+          if(inventory){
+            defaults['name']='Purchase · '+inventory.values['name'];
+            defaults['currency']=inventory.values['currency']??preferences.currency;
+            defaults['cost']=inventory.values['cost']??null;
+            defaults['date']=dateOnly();
+          }
+        }
         const source = cached?.values ?? (found ? {...found.values} : defaults);
         this.baseline=found;
         this.revision=cached?.revision || found?.updated || '';

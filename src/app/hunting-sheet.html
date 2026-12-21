@@ -1,6 +1,8 @@
 <div class="page-heading">
-  <div><h1>Hunting Sheet</h1><p>Research products, suppliers, and competitors in independent sheets.</p></div>
-  <div class="inline-actions"><a class="button" routerLink="/products">Product Database</a><a class="button" [routerLink]="['/',collection(),'new']" [queryParams]="{sheet:sheet().id}">Quick Entry</a></div>
+  <div><h1>{{title()}}</h1><p>Work with independent sheets or open your saved records.</p></div>
+  <div class="inline-actions">@if(moduleId()==='product-costing'){
+    <a class="button" routerLink="/supplier-comparison" [queryParams]="linkedProduct()?{product:linkedProduct()?.id}:{}">Compare quotes</a>
+  }<a class="button" [routerLink]="['/',collection()]">{{collection()==='products'?'Product Database':'All records'}}</a><a class="button" [routerLink]="['/',collection(),'new']" [queryParams]="{sheet:sheet().id}">Quick Entry</a></div>
 </div>
 <section class="surface record-card hunting-sheet">
   <div class="card-heading record-toolbar">
@@ -8,7 +10,7 @@
       @for(item of sheetList();track item.id){@if(!item.archived){<option [value]="item.id">{{item.name}}</option>}}
     </select>
     <label class="search-control"><lucide-icon name="search" size="17"></lucide-icon><input class="control" type="search" aria-label="Find products" placeholder="Find records…" [ngModel]="query()" (ngModelChange)="query.set($event);page.set(1)"></label>
-    <button class="button" type="button" (click)="add()" [disabled]="!store.ready()||saving()"><lucide-icon name="plus" size="17"></lucide-icon> Add row</button>
+    <button class="button" type="button" (click)="add()" [disabled]="!store.ready()||offlineDraftsReady()!==scope()||saving()"><lucide-icon name="plus" size="17"></lucide-icon> Add row</button>
     <button class="button primary" type="button" (click)="save(changes())" [disabled]="!changes().length||saving()">{{saving()?'Saving…':'Save changes'}}</button>
     <label class="button attach-button"><lucide-icon name="upload" size="16"></lucide-icon> Import
       <input class="sr-only" type="file" aria-label="Import Excel" accept=".xlsx,.xls,.csv" (change)="loadWorkbook($event)" [disabled]="!store.ready()||spreadsheetBusy()||saving()">
@@ -28,23 +30,43 @@
     @if(changes().length){<span class="muted">{{changes().length}} unsaved {{changes().length===1?'row':'rows'}}</span>}
     @if(selected().length){<span class="muted">{{selected().length}} selected</span>}
   </div>
+  @if(store.mode()==='cloud'&&!store.online()){
+    <p class="hunting-hint muted" role="status">Offline. Changes are drafts on this device. Reconnect and select Save changes to sync them.</p>
+  }
+  @if(draftError()){<p class="form-error" role="alert">Could not store browser drafts. {{draftError()}}</p>}
+  @if(linkedProduct()||linkedOrder()){
+    <div class="inline-actions hunting-pages">
+      <button class="button" (click)="addLinked()">Add row linked to {{linkedProduct()?.values?.['name']??linkedOrder()?.values?.['name']}}</button>
+    </div>
+  }
+  @if(summaryLabel()&&businessSummary().length){
+    <div class="inline-actions hunting-pages"><strong>{{summaryLabel()}}</strong>@for(total of businessSummary();track total.currency){
+      <span>{{total.currency}} {{total.amount.toLocaleString()}}{{total.partial?' · partial':''}}</span>
+    }</div>
+  }
   @switch(panel()){
     @case('sheets'){
       <section class="subpanel hunting-settings" aria-label="Manage sheets">
         <div class="form-grid">
           <label class="field">Sheet name<input class="control" [(ngModel)]="sheetName" placeholder="eBay USA Hunting"></label>
-          <label class="field">Template<select class="control" aria-label="Template" [(ngModel)]="templateChoice">@for(template of templates;track template.id){<option [value]="template.id">{{template.name}}</option>}</select></label>
+          <label class="field">Template<select class="control" aria-label="Template" [(ngModel)]="templateChoice">@for(template of templates();track template.id){<option [value]="template.id">{{template.name}}</option>}
+            @for(template of savedTemplates();track template.id){<option [value]="'saved:'+template.id">{{template.name}} (saved)</option>}</select></label>
         </div>
         <div class="inline-actions">
           <button class="button primary" (click)="createSheet()">Create sheet</button>
           <button class="button" (click)="createSheet(true)">Duplicate structure</button>
           <button class="button" (click)="createSheet(true,true)" [disabled]="!!changes().length">Duplicate with records</button>
           <button class="button" (click)="renameSheet()">Rename current sheet</button>
-          @if(sheet().id!=='main'){
+          @if(sheet().id!==baseSheet().id){
             <button class="button" (click)="archiveSheet(sheet())">Archive current sheet</button>
             <button class="button danger-button" (click)="deleteSheet()" [disabled]="!!changes().length">Delete current sheet</button>
           }
         </div>
+        <div class="inline-actions"><input class="control" aria-label="Custom template name" [(ngModel)]="templateName" placeholder="Custom template name">
+          <button class="button" (click)="saveTemplate()" [disabled]="!templateName().trim()">Save current sheet as template</button></div>
+        @if(['orders','returns','movements','advertising'].includes(collection())){
+          <p class="muted">Record copies are snapshots for reference. They are excluded from stock, order and finance totals.</p>
+        }
         <details><summary>Archived sheets</summary><div class="inline-actions">@for(item of sheetList();track item.id){@if(item.archived){<button class="button" (click)="archiveSheet(item)">Restore {{item.name}}</button>}}</div></details>
       </section>
     }
@@ -70,6 +92,7 @@
                   <input class="control" placeholder="Options separated by commas" aria-label="Dropdown options"
                     [ngModel]="column.options?.join(', ')??''" (change)="setOptions(index,$any($event.target).value)">
                 }
+                @if(column.key.startsWith('custom_')){<button class="button compact" (click)="removeColumn(index)">Remove field</button>}
                 @if(column.formula;as formula){
                   <select class="control" aria-label="Left calculation field" [ngModel]="formula.left" (ngModelChange)="editFormula(index,'left',$event)">
                     @for(item of settings.columns;track item.key){@if(item.kind!=='output'){<option [value]="item.key">{{item.label}}</option>}}
@@ -89,7 +112,7 @@
     @case('defaults'){
       <section class="subpanel hunting-settings" aria-label="Sheet defaults">
         <h2>Sheet defaults</h2>
-        <p class="muted">Use rates verified for your category and account. Default changes apply to future records unless you choose existing records.</p>
+        <p class="muted">Use rates verified for your category and account. Choose whether to update existing inherited values. Individual overrides stay as entered unless you select those rows.</p>
         <div class="form-grid">
           <label class="field">Field<select class="control" aria-label="Field" [ngModel]="defaultKey()" (ngModelChange)="chooseDefault($event)">
             <option value="">Choose field</option>@for(column of editableColumns();track column.key){<option [value]="column.key">{{column.label}}</option>}
@@ -139,6 +162,18 @@
           <button class="button primary" (click)="filterRows()">Save filter</button>
           <button class="button" (click)="filterValue.set('');filterRows()">Clear filter</button>
         </div>
+        <div class="inline-actions">
+          <select class="control" aria-label="Advanced filter operator" [(ngModel)]="filterOperator">
+            <option value="contains">Contains</option><option value="equals">Equals</option>
+            <option value="gte">At least</option><option value="lte">At most</option><option value="empty">Is empty</option>
+          </select>
+          <button class="button" (click)="addFilter()">Add filter condition</button>
+          @for(rule of sheet().filters??[];track $index){
+            <button class="button compact" (click)="removeFilter($index)" [title]="'Remove filter '+mappingLabel(rule.key)">
+              {{mappingLabel(rule.key)}} {{rule.operator}} {{rule.value}} ×
+            </button>
+          }
+        </div>
       </section>
     }
     @case('bulk'){
@@ -175,6 +210,9 @@
     </div>
   }
   <p class="hunting-hint muted" id="hunting-help">Choose one currency per row. Enter rates as points (5 for 5%). Review applicable costs before relying on estimates. Save edits before exporting.</p>
+  @if(sheet().template==='pakistan'){
+    <p class="hunting-hint muted">The default 4% tax reserve is a planning assumption. Edit it to reflect your applicable costs. Rates apply to selling revenue.</p>
+  }
   @if(activeImport();as workbook){
     @let preview=importPreview();
     <section class="subpanel hunting-settings" aria-labelledby="hunting-import-title">
@@ -239,6 +277,7 @@
           }}
         </div>
         <div class="inline-actions">
+          <button class="button" (click)="retainUnmatched()">Keep unmatched columns</button>
           <input class="control" aria-label="Mapping template name" placeholder="Mapping template name" [(ngModel)]="mappingName">
           <button class="button" (click)="saveMapping()">Save mapping</button>
           <select class="control" aria-label="Reuse import mapping" (change)="useMapping($any($event.target).value)">
@@ -270,6 +309,13 @@
         <button class="button" type="button" (click)="downloadErrors()">Download error report</button>
       }
       <div class="inline-actions">
+        <select class="control" aria-label="Import mode" [(ngModel)]="importMode">
+          <option value="append">Append new rows</option>
+          @if(!['movements','returns','orders'].includes(collection())){
+            <option value="merge">Merge by SKU or reference</option>
+            <option value="replace">Replace rows in this sheet</option>
+          }
+        </select>
         <button class="button primary" type="button" (click)="importWorkbook()" [disabled]="!preview.valid.length||spreadsheetBusy()||saving()">{{preview.errors.length?'Import valid rows':'Import products'}}</button>
         <button class="button" type="button" (click)="cancelImport()" [disabled]="spreadsheetBusy()">Cancel import</button>
       </div>
@@ -312,17 +358,23 @@
         } @else {
         @for(row of rows();track row.id){
           <tr [attr.data-row]="row.id" [class.hunting-dirty]="row.isDirty">
-            <td>@if(row.previous){<input type="checkbox" [attr.aria-label]="'Select '+row.values['name']" [checked]="selected().includes(row.id)" (change)="toggleSelection(row.id,$any($event.target).checked)">}</td>
+            <td>@if(row.values['sheetSnapshot']){<span title="Snapshot excluded from totals">◇</span>}@if(row.previous){<input type="checkbox" [attr.aria-label]="'Select '+row.values['name']" [checked]="selected().includes(row.id)" (change)="toggleSelection(row.id,$any($event.target).checked)">}</td>
             @for(column of columns();track column.key;let index=$index){
               <td [class.hunting-pin]="column.pinned" [style.--pin-offset.px]="pinOffset(index)">
                 @switch(column.kind){
-                  @case('output'){<span class="sheet-metric" [title]="costingHint(column,row.values,row.result)" [class.error-text]="(metric(column,row.values,row.result)??0)<0">{{displayMetric(column,row.values,row.result,row.currency)}}</span>}
+                  @case('output'){<span class="sheet-metric" [title]="costingHint(column,row.values,row.result)" [class.error-text]="(numeric(metric(column,row.values,row.result,row.metrics,row.previous?.id))??0)<0">{{displayMetric(column,row.values,row.result,row.currency,row.metrics,row.previous?.id)}}</span>}
                   @case('dropdown'){
                     <div class="hunting-select"><select class="control sheet-input" [attr.aria-label]="column.label" [attr.data-column]="column.key" [ngModel]="row.values[column.key]??''" (ngModelChange)="change(row,column.key,$event)" [disabled]="saving()">
                       <option value="">Choose</option>
                       @if(row.values[column.key]&&!column.options?.includes($any(row.values[column.key]))){<option [value]="row.values[column.key]">{{row.values[column.key]}}</option>}
                       @for(option of column.options;track option){<option [value]="option">{{option}}</option>}
                     </select></div>
+                  }
+                  @case('relation'){
+                    <select class="control sheet-input" [attr.aria-label]="column.label" [attr.data-column]="column.key" [ngModel]="row.values[column.key]??''" (ngModelChange)="change(row,column.key,$event)" [disabled]="saving()">
+                      <option value="">Choose</option>
+                      @for(record of relationOptions(column);track record.id){<option [value]="record.id">{{record.values['name']}}{{record.values['sku']?' · '+record.values['sku']:''}}</option>}
+                    </select>
                   }
                   @case('checkbox'){<input type="checkbox" [attr.aria-label]="column.label" [ngModel]="row.values[column.key]===true" (ngModelChange)="change(row,column.key,$event)" [disabled]="saving()">}
                   @case('notes'){
@@ -350,9 +402,37 @@
               } @else {
                 <a class="icon-button" [routerLink]="['/',collection(),row.id]" [attr.aria-label]="collection()==='products'?'Open product':'Open record'" [title]="collection()==='products'?'Open product':'Open record'"><lucide-icon name="pencil" size="16"></lucide-icon></a>
                 <button class="icon-button" (click)="duplicate(row)" aria-label="Duplicate row" title="Duplicate row"><lucide-icon name="copy" size="16"></lucide-icon></button>
+                <button class="icon-button" (click)="rowActions.set(rowActions()===row.id?'':row.id)" aria-label="More row actions" title="More row actions"><lucide-icon name="more-horizontal" size="16"></lucide-icon></button>
               }
             </div></td>
           </tr>
+          @if(rowActions()===row.id&&!row.isDirty){
+            <tr><td [attr.colspan]="columns().length+2"><div class="inline-actions">
+              @if(collection()==='products'){
+                @let product = row.values['originProduct']??row.id;
+                <a class="button compact" routerLink="/supplier-research" [queryParams]="{product}">Link supplier research</a>
+                <a class="button compact" routerLink="/competitor-research" [queryParams]="{product}">Link competitor research</a>
+                <a class="button compact" routerLink="/product-costing" [queryParams]="{product}">Create costing scenario</a>
+                <a class="button compact" routerLink="/meta-ads-testing" [queryParams]="{product}">Start Meta ad test</a>
+                @if(row.values['status']==='Approved'){
+                  <a class="button compact" routerLink="/inventory-sheets" [queryParams]="{product}">Create linked stock item</a>
+                }
+                <button class="button compact" (click)="decide(row,'Approved')">Approve product</button>
+                <button class="button compact" (click)="decide(row,'Rejected')">Reject product</button>
+                @if(row.values['status']==='Approved'||row.values['status']==='Rejected'){
+                  <button class="button compact" (click)="decide(row,'Researching')">Return to research</button>
+                }
+              }
+              @if(collection()==='inventory'){
+                <a class="button compact" routerLink="/movements/new" [queryParams]="{item:row.id,sheet:'default-stock-purchases'}">Record inventory purchase</a>
+              }
+              @if(collection()==='orders'&&!row.values['sheetSnapshot']){
+                <a class="button compact" routerLink="/returns-refunds" [queryParams]="{order:row.id}">Record linked return</a>
+                <a class="button compact" [routerLink]="['/orders',row.id]">Record COD settlement</a>
+              }
+              <button class="button compact" (click)="removeRow(row)">Delete row</button>
+            </div></td></tr>
+          }
           @if(row.error){<tr><td [attr.colspan]="columns().length+2"><p class="form-error" role="alert">{{row.error}}</p></td></tr>}
         } @empty {
           <tr><td [attr.colspan]="columns().length+2"><p class="hunting-empty muted">{{!store.ready()?'Loading records…':query()?'No matching records.':'Add a row to start this sheet.'}}</p></td></tr>

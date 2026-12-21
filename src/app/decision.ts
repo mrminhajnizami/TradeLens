@@ -64,9 +64,9 @@ export function researchAssessment(values: Values, settings: Values={}, targetMa
     confidence:values['confidence']||'Not recorded'};
 }
 
-export function qualityLabel(quality: ReturnType<typeof score>) {
+export function qualityLabel(quality: ReturnType<typeof score>, evidenceComplete=true) {
   if(quality.value===null)return 'Not evaluated';
-  return quality.coverage<100 ? quality.value+' provisional · '+quality.coverage+'% covered' : quality.value+' / 100';
+  return quality.coverage<100 ? 'Provisional · '+quality.coverage+'% covered' : quality.value===100&&!evidenceComplete?'Scored · evidence incomplete':quality.value+' / 100';
 }
 
 export function storeAgeMonths(value: Values[string]|undefined, today=dateOnly()) {

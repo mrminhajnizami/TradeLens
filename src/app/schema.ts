@@ -1,3 +1,5 @@
+import { orderStates, pakistanTemplate, sheetModules } from './sheet-modules';
+import type { SheetColumn } from './sheet-config';
 import { currencies, markets, platforms, statuses } from './model';
 export interface Field {key:string; label:string; kind?:'number'|'integer'|'date'|'url'|'text'|'long'|'check'; options?:readonly string[]; relation?:string; max?:number;}
 export interface Section {title:string; fields:Field[];}
@@ -32,7 +34,9 @@ export const financialFields = [
   n('marketplaceAmount','Marketplace total fee override per unit'),p('internationalRate','International fee (%)'),p('taxRate','Tax rate (%)'),
   n('platformCost','Platform-related costs per unit'),n('acquisitionCost','Customer acquisition cost override per unit'),
   n('codFee','Cash on delivery charge'),n('rtoCost','Return-to-origin allowance'),
-  select('investmentBasis','ROI investment basis',['All fixed costs','Landed cost']),
+  n('inboundDuty','Customs duty per unit'),n('inboundClearance','Clearance cost per unit'),n('courierCost','Outbound courier charge'),
+  n('handlingCost','Handling cost per unit'),i('purchaseQuantity','Purchasing quantity'),
+  select('investmentBasis','ROI investment basis',['All fixed costs','Landed cost','Total cost']),
 ];
 export const riskCategories = ['Demand','Competition','Supplier','Delivery','Price volatility','Inventory','Product quality','Intellectual property','Counterfeit','Marketplace policy','Regulatory','Financial','Return','Currency'];
 export const researchSections = [
@@ -101,16 +105,16 @@ export const schemas: Record<string,Schema> = {
   orders:schema('Orders','order','Manage manual orders, dispatch dates, and recorded costs.',['name','product','market','date','quantity','status'],
     section('Order details',f('name','Order reference'),client,platform,market,product,supplier,i('quantity','Quantity'),date('date','Order date'),price,cost,shipping,
       n('fixedFee','Other fees per unit'),n('actual','Actual profit (order total)'),currency,
-      select('status','Order status',['Pending','Processing','Awaiting dispatch','Dispatched','In transit','Delivered','Delayed','Cancelled','Returned','Refunded']),
+      select('status','Order status',[...orderStates,'Processing','Awaiting dispatch','In transit','Delayed','Returned']),
       f('payment','Payment status'),f('return','Return status'),link('item','Inventory item','inventory'),date('due','Dispatch deadline'),date('expected','Expected delivery'),
-      date('dispatch','Actual dispatch'),date('delivered','Actual delivery'),f('tracking','Tracking number'),f('courier','Courier'),notes)),
+      date('paidOn','Prepaid receipt date'),date('dispatch','Actual dispatch'),date('delivered','Actual delivery'),f('tracking','Tracking number'),f('courier','Courier'),notes)),
   listings:schema('Listings','listing','Prepare and track listing drafts for your marketplaces.',['name','product','platform','price','quantity','status'],
     section('Listing draft',f('name','Listing title'),product,platform,client,long('description','Description'),f('category','Category'),long('specifics','Item specifics'),
       url('image','Main image URL'),price,currency,i('quantity','Available quantity'),f('shippingPolicy','Shipping policy'),f('returnPolicy','Return policy'),
       i('handling','Handling days'),url('url','Listing URL'),select('status','Status',['Draft','Ready','Listed','Ended']),notes)),
   expenses:schema('Expenses','expense','Record operating costs and associate expenses with orders.',['name','category','amount','currency','date','client'],
     section('Expense details',name,select('category','Category',['Product purchase','Shipping','Packaging','Advertising','Marketplace fees','Payment fees','Software','Storage',
-      'Customs','Taxes','Refunds','Returns','Miscellaneous']),n('amount','Amount'),currency,date('date','Expense date'),client,product,link('order','Order','orders'),
+      'Customs','Taxes','Refunds','Returns','Hosting','Employees','Miscellaneous']),n('amount','Amount'),currency,date('date','Expense date'),client,product,link('order','Order','orders'),
       f('included','Already included in order costs','check'),f('recurring','Recurring','check'),url('receipt','Receipt URL'),notes)),
   advertising:schema('Advertising Analytics','campaign observation','Analyze manually recorded campaign results.',['name','platform','spend','revenue','clicks','date'],
     section('Campaign observation',name,platform,client,date('start','Period start'),date('date','Period end'),currency,i('impressions','Impressions'),i('clicks','Clicks'),
@@ -133,6 +137,28 @@ export const schemas: Record<string,Schema> = {
   'exchange-rates':schema('Exchange Rates','exchange rate','Record manual exchange rates and their effective dates.',['name','currency','target','rate','date'],
     section('Manual exchange rate',name,currency,select('target','Target currency',currencies),n('rate','Target units per source unit'),date('date','Effective date'),notes)),
 };
+function fieldFromColumn(column:SheetColumn):Field {
+  const kinds:Partial<Record<SheetColumn['kind'],Field['kind']>>={currency:'number',percentage:'number',number:'number',notes:'long',checkbox:'check',
+    url:'url',date:'date',text:'text'};
+  const kind=kinds[column.kind];
+  return {key:column.key,label:column.label,kind,options:column.options,relation:column.relation,max:column.kind==='percentage'&&!['importedRoi','importedMargin'].includes(column.key)?100:undefined};
+}
+for(const [key,title,singular,description,columns] of [
+  ['returns','Return Records','return','Track resolution, actual refunds and recovered stock.',['name','order','date','refund','resolution']],
+  ['financial-periods','Financial Periods','reporting period','Save filters for actual profit and cash flow.',['name','start','date','currency']],
+] satisfies [string,string,string,string,string[]][]){
+  schemas[key]=schema(title,singular,description,columns);
+}
+for(const template of [pakistanTemplate,...sheetModules.flatMap(module=>module.templates)]){
+  const collection=schemas[template.collection];
+  const known=new Set(collection.sections.flatMap(group=>group.fields.map(field=>field.key)));
+  const fields=template.columns.filter(column=>column.kind!=='output'&&!known.has(column.key)).map(fieldFromColumn);
+  if(!fields.length)continue;
+  const group=collection.sections.find(group=>group.title==='Business records');
+  if(group)group.fields.push(...fields);
+  else collection.sections.push(section('Business records',...fields));
+}
+
 export function allFields(collection:string) {
   return schemas[collection]?.sections.flatMap(group => group.fields) ?? [];
 }

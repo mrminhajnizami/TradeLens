@@ -182,7 +182,10 @@ export class Records {
   private raw(row:Entry,key:string):Value|undefined {
     if (key==='created'||key==='updated') return row[key];
     if (key==='available'||key==='reserved') return this.store.stock(row.id)?.[key];
-    if (key==='score') return score(row.values,this.store.prefs().score).value;
+    if (key==='score'){
+      const result=this.store.assessResearch(row.values,row.id).quality;
+      return result.coverage>=100?result.value:null;
+    }
     if (key==='unit'||key==='margin'||key==='roi') return profit(row.values)?.[key];
     return row.values[key];
   }

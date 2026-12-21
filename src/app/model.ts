@@ -10,26 +10,37 @@ export interface Entry {
 }
 export const statuses = ['Draft', 'Researching', 'Needs more information', 'Shortlisted', 'Approved', 'Rejected', 'On hold', 'Listed', 'Archived'];
 export const markets = ['USA', 'UK', 'AUS', 'Germany', 'Spain', 'France', 'Italy', 'Canada', 'UAE', 'Pakistan', 'Poland'];
-export const platforms = ['eBay', 'Amazon', 'Etsy', 'Shopify', 'Walmart'];
+export const platforms = ['eBay', 'Amazon', 'Etsy', 'Shopify', 'Walmart', 'WooCommerce', 'Own Website', 'Custom Web Store', 'Meta'];
 export const currencies = ['USD', 'GBP', 'AUD', 'EUR', 'CAD', 'AED', 'PKR', 'PLN'];
 export const flags: Record<string, string> = {USA:'🇺🇸', UK:'🇬🇧', AUS:'🇦🇺', Germany:'🇩🇪', Spain:'🇪🇸', France:'🇫🇷', Italy:'🇮🇹', Canada:'🇨🇦', UAE:'🇦🇪', Pakistan:'🇵🇰', Poland:'🇵🇱'};
 export const currencyFor: Record<string, string> = {USA:'USD', UK:'GBP', AUS:'AUD', Germany:'EUR', Spain:'EUR', France:'EUR', Italy:'EUR', Canada:'CAD', UAE:'AED', Pakistan:'PKR', Poland:'PLN'};
 export const workspaceGroups = [
-  {name: 'Product Intelligence', links: [
-    ['products','Product Database','layers'],['hunting-sheet','Hunting Sheet','list'],['research','Product Research','search'],['product-comparison','Product Comparison','arrow-right-left'],
-    ['competitors','Competitor Analysis','chart-no-axes-column-increasing'],['market-comparison','Market Comparison','globe'],['calculator','Profit Calculator','calculator'],
-    ['business-models','Business Models','briefcase-business'],['risks','Risk Assessments','shield-alert'],
+  {name:'Research',primary:6,links:[
+    ['hunting-sheet','Hunting Sheet','list'],['products','Product Database','layers'],['research','Product Research','search'],
+    ['competitor-research','Competitor Research','chart-no-axes-column-increasing'],['approved-products','Approved Products','circle-check'],
+    ['rejected-products','Rejected Products','x'],['product-comparison','Product Comparison','arrow-right-left'],
+    ['competitors','Competitor Analysis','chart-no-axes-column-increasing'],['market-comparison','Market Comparison','globe'],
+    ['business-models','Business Models','briefcase-business'],['risks','Risk Assessments','shield-alert'],['notes','Research Notes','notebook-pen'],
   ]},
-  {name: 'Sourcing', links: [
-    ['suppliers','Suppliers','truck'],['supplier-comparison','Supplier Comparison','arrow-right-left'],['price-history','Price History','chart-line'],
+  {name:'Sourcing and Costing',primary:3,links:[
+    ['supplier-research','Supplier Research','truck'],['product-costing','Product Costing','calculator'],['suppliers','Suppliers','users'],
+    ['quotes','Supplier Quotations','receipt'],['supplier-comparison','Supplier Comparison','arrow-right-left'],['price-history','Price History','chart-line'],
     ['documents','Agreements and Documents','files'],
   ]},
-  {name: 'Operations', links: [
-    ['inventory','Inventory','package'],['orders','Orders','shopping-bag'],['expenses','Expenses','receipt'],['listings','Listings','list'],
-    ['sales','Sales Analytics','chart-column'],['advertising','Advertising Analytics','megaphone'],['account-health','Account Health','heart-pulse'],
+  {name:'Inventory',primary:2,links:[
+    ['inventory-sheets','Inventory Management','package'],['inventory','Inventory','box'],['movements','Stock Movements','arrow-right-left'],
   ]},
-  {name: 'Management', links: [
-    ['reports','Reports','clipboard-list'],['tasks','Tasks and Reminders','list-todo'],['clients','Clients and Stores','store'],['notes','Research Notes','notebook-pen'],
+  {name:'Marketing',primary:2,links:[
+    ['meta-ads-testing','Meta Ads Testing','megaphone'],['advertising','Advertising Analytics','chart-column'],['listings','Listings','list'],
+    ['account-health','Account Health','heart-pulse'],
+  ]},
+  {name:'Orders and Fulfillment',primary:3,links:[
+    ['orders-cod','Orders and COD Tracking','shopping-bag'],['returns-refunds','Returns and Refunds','arrow-right-left'],['orders','Orders','clipboard-list'],
+    ['clients','Clients and Stores','store'],['tasks','Tasks and Reminders','list-todo'],
+  ]},
+  {name:'Finance',primary:3,links:[
+    ['profit-loss','Profit and Loss','chart-line'],['expenses','Expenses','receipt'],['reports','Reports','clipboard-list'],
+    ['calculator','Profit Calculator','calculator'],['sales','Sales Analytics','chart-column'],['exchange-rates','Exchange Rates','globe'],
   ]},
 ];
 export function number(value: Value | undefined): number | null {

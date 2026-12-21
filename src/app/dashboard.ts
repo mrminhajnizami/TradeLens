@@ -138,7 +138,7 @@ export class Dashboard {
     const product=this.operationProduct(), client=this.operationStore(), market=this.operationMarket();
     const days=periods[this.dateRange()];
     const scope={product,client,market,start:days?dateOnly(new Date(Date.now()-(days-1)*86_400_000)):'',date:days?dateOnly():''};
-    const rows=['orders','returns','expenses','inventory','movements','clients'].flatMap(collection=>this.store.entries(collection));
+    const rows=['orders','returns','expenses','inventory','movements','clients','courier-records'].flatMap(collection=>this.store.entries(collection));
     const products=new Map(this.products().map(row=>[row.id,row.values]));
     const match=(row:Entry)=>{
       const related=products.get(String(row.values['product']));

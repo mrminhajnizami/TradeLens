@@ -144,11 +144,13 @@ function fieldFromColumn(column:SheetColumn):Field {
   return {key:column.key,label:column.label,kind,options:column.options,relation:column.relation,max:column.kind==='percentage'&&!['importedRoi','importedMargin'].includes(column.key)?100:undefined};
 }
 for(const [key,title,singular,description,columns] of [
+  ['courier-records','Courier Records','courier record','Capture negotiated rates, delivery outcomes, pickups and payments.',['name','courierName','date','destinationCity','currency']],
   ['returns','Return Records','return','Track resolution, actual refunds and recovered stock.',['name','order','date','refund','resolution']],
   ['financial-periods','Financial Periods','reporting period','Save filters for actual profit and cash flow.',['name','start','date','currency']],
 ] satisfies [string,string,string,string,string[]][]){
   schemas[key]=schema(title,singular,description,columns);
 }
+schemas['courier-records'].sections.push(section('Record type',select('courierKind','Courier record type',['quote','agreement','performance','remittance','return','pickup'])));
 for(const template of [pakistanTemplate,...sheetModules.flatMap(module=>module.templates)]){
   const collection=schemas[template.collection];
   const known=new Set(collection.sections.flatMap(group=>group.fields.map(field=>field.key)));

@@ -4,6 +4,7 @@ import { openDB, type DBSchema } from 'idb';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { createEntry, dateOnly, number, type Entry, type Values } from './model';
 import { allFields, schemas } from './schema';
+import { validateCourierRecord, validateRemittanceLedger } from './courier';
 import { orderAmount } from './operations';
 import { researchAssessment } from './decision';
 import { inventoryBalance, score } from './finance';
@@ -319,6 +320,7 @@ export class Workspace {
       }
       const movement = snapshot?undefined:collection==='orders'?this.orderMovement(row):collection==='returns'?this.returnMovement(row,current):undefined;
       const rows=movement?[row,movement]:[row];
+      if(collection==='courier-records'||collection==='orders')validateRemittanceLedger([...this.visible().filter(entry=>entry.id!==row.id),row]);
       if(attachment) await this.writeLocal(rows,[],[attachment]);
       else if(this.mode()==='cloud')await this.commitCloudRows(rows,null,new Map(current?[[current.id,current]]:[]));
       else await this.write(rows);
@@ -332,7 +334,7 @@ export class Workspace {
       if (value === undefined || value === null || value === '') continue;
       if (field.kind === 'number' || field.kind === 'integer') {
         const parsed = Number(value);
-        const acceptsNegative = collection === 'orders' && field.key === 'actual'||['importedProfit','importedRoi','importedMargin'].includes(field.key);
+        const acceptsNegative = collection === 'orders' && field.key === 'actual'||['importedProfit','importedRoi','importedMargin','importedMaxAd'].includes(field.key);
         if (!Number.isFinite(parsed) || !acceptsNegative && parsed < 0 || field.kind === 'integer' && !Number.isSafeInteger(parsed) || field.max != null && parsed > field.max) throw new Error(field.label + ' is out of range.');
         values[field.key] = parsed;
       }
@@ -354,6 +356,7 @@ export class Workspace {
       if(number(values['settled'])!>0&&(!values['settlementDate']||!values['settlementReference']))
         throw new Error('Enter the settlement date and reference.');
     }
+    if(collection==='courier-records')validateCourierRecord(values);
     if(collection==='returns'){
       if(!values['order']||!values['date']||!values['returnKind']||!values['resolution'])throw new Error('Choose the order, return type, date and resolution.');
       for(const key of ['recovered','damaged'])if(number(values[key])!==null&&!Number.isSafeInteger(number(values[key])))throw new Error('Return stock quantities must be whole units.');
@@ -364,6 +367,7 @@ export class Workspace {
   }
 
   private validateBusinessEntries(rows:Entry[]){
+    validateRemittanceLedger(rows);
     const returns=new Set<string>();
     const posted=new Set<string>();
     const ledgers=new Map<string,Entry[]>();
@@ -474,7 +478,7 @@ export class Workspace {
     });
   }
   async attach(row:Entry,file:File) {
-    if (!['documents','expenses'].includes(row.collection)) throw new Error('Attachments are available for documents and expenses.');
+    if (!['documents','expenses','courier-records'].includes(row.collection)) throw new Error('Choose a document, expense or courier record to attach a file.');
     if(!allowedFiles.includes(file.type) || !file.size || file.size>maxAttachmentSize) throw new Error('Choose a PDF, text file, JPEG, PNG, or WebP under 5 MB.');
     if(this.mode()==='cloud') {
       const path=await this.cloudFilePath(row.id);
@@ -535,7 +539,7 @@ export class Workspace {
     const files=backup['files'];
     if(files===undefined)return [];
     if(!Array.isArray(files))throw new Error('Invalid backup attachments.');
-    const IDs=new Set(rows.filter(row=>['documents','expenses'].includes(row.collection)).map(row=>row.id));
+    const IDs=new Set(rows.filter(row=>['documents','expenses','courier-records'].includes(row.collection)).map(row=>row.id));
     return files.map(file=>{
       if(!isObject(file)||typeof file['id']!=='string'||!IDs.delete(file['id'])||typeof file['type']!=='string'||
         !allowedFiles.includes(file['type'])||typeof file['name']!=='string'||typeof file['data']!=='string'||file['data'].length>Math.ceil(maxAttachmentSize/3)*4) throw new Error('Invalid backup attachment.');

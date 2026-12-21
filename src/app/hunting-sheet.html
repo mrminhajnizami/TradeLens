@@ -6,7 +6,7 @@
 </div>
 <section class="surface record-card hunting-sheet">
   <div class="card-heading record-toolbar">
-    <select class="control" aria-label="Current sheet" [ngModel]="sheet().id" (ngModelChange)="selectSheet($event)" [disabled]="!store.ready()||saving()||spreadsheetBusy()">
+    <select class="control" aria-label="Current sheet" [ngModel]="sheet().id" (ngModelChange)="selectSheet($event)" [disabled]="!store.ready()||saving()||spreadsheetBusy()||!!stagedSheet()">
       @for(item of sheetList();track item.id){@if(!item.archived){<option [value]="item.id">{{item.name}}</option>}}
     </select>
     <label class="search-control"><lucide-icon name="search" size="17"></lucide-icon><input class="control" type="search" aria-label="Find products" placeholder="Find records…" [ngModel]="query()" (ngModelChange)="query.set($event);page.set(1)"></label>
@@ -34,9 +34,10 @@
     <p class="hunting-hint muted" role="status">Offline. Changes are drafts on this device. Reconnect and select Save changes to sync them.</p>
   }
   @if(draftError()){<p class="form-error" role="alert">Could not store browser drafts. {{draftError()}}</p>}
-  @if(linkedProduct()||linkedOrder()){
+  @if(moduleId()==='courier-management'){<tl-courier-dashboard /> }
+  @if(linkedProduct()||linkedOrder()||linkedCourierQuote()){
     <div class="inline-actions hunting-pages">
-      <button class="button" (click)="addLinked()">Add row linked to {{linkedProduct()?.values?.['name']??linkedOrder()?.values?.['name']}}</button>
+      <button class="button" (click)="addLinked()">Add row linked to {{linkedProduct()?.values?.['name']??linkedOrder()?.values?.['name']??linkedCourierQuote()?.values?.['name']}}</button>
     </div>
   }
   @if(summaryLabel()&&businessSummary().length){
@@ -184,6 +185,15 @@
           @else{<input class="control" aria-label="Bulk value" [(ngModel)]="bulkValue">}
           <button class="button primary" (click)="bulkEdit()" [disabled]="!bulkKey()||!selected().length">Review changes for {{selected().length}} records</button>
         </div>
+        @if(sheet().template==='courier-remittance'){
+          <div class="form-grid">
+            <label class="field">Batch ID<input class="control" [(ngModel)]="bulkBatch"></label>
+            <label class="field">Bank transaction reference<input class="control" [(ngModel)]="bulkBankRef"></label>
+            <label class="field">Date received<input class="control" type="date" [(ngModel)]="bulkReceivedOn"></label>
+            <label class="field">Bank transfer total<input class="control" type="number" min="0" [(ngModel)]="bulkBankAmount"></label>
+          </div>
+          <button class="button" (click)="stageCourierBatch()" [disabled]="!bulkBatch().trim()||!bulkBankRef().trim()||!bulkReceivedOn()">Apply transfer to selected lines</button>
+        }
       </section>
     }
     @case('export'){
@@ -217,6 +227,7 @@
     @let preview=importPreview();
     <section class="subpanel hunting-settings" aria-labelledby="hunting-import-title">
       <h2 id="hunting-import-title">Excel import preview</h2>
+      @if(stagedSheet();as target){<p>Import will create a new sheet named <strong>{{target.name}}</strong> in the Pakistan workbook format.</p>}
       <div class="inline-actions">
         <strong>{{workbook.name}}</strong>
         <label>Worksheet <select class="control" aria-label="Worksheet" [ngModel]="workbook.tab" (ngModelChange)="selectImportTab($event)">@for(tab of workbook.tabs;track $index){<option [ngValue]="$index">{{tab.name}}</option>}</select></label>
@@ -426,8 +437,15 @@
               @if(collection()==='inventory'){
                 <a class="button compact" routerLink="/movements/new" [queryParams]="{item:row.id,sheet:'default-stock-purchases'}">Record inventory purchase</a>
               }
+              @if(collection()==='courier-records'&&['quote','agreement'].includes($any(row.values['courierKind']))){
+                <a class="button compact" routerLink="/product-costing" [queryParams]="{courierQuote:row.id}">Use quote in product costing</a>
+              }
+              @if(collection()==='courier-records'&&row.values['courierKind']==='return'&&row.values['order']){
+                <a class="button compact" routerLink="/returns-refunds" [queryParams]="{order:row.values['order']}">Confirm return condition</a>
+              }
               @if(collection()==='orders'&&!row.values['sheetSnapshot']){
                 <a class="button compact" routerLink="/returns-refunds" [queryParams]="{order:row.id}">Record linked return</a>
+                <a class="button compact" routerLink="/courier-management" [queryParams]="{order:row.id}">Reconcile courier COD</a>
                 <a class="button compact" [routerLink]="['/orders',row.id]">Record COD settlement</a>
               }
               <button class="button compact" (click)="removeRow(row)">Delete row</button>

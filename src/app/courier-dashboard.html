@@ -1,0 +1,47 @@
+<details class="subpanel hunting-settings">
+  <summary>Courier comparison dashboard</summary>
+  <div class="form-grid filter-grid">
+    <label class="field">Courier<select class="control" [(ngModel)]="courier"><option value="">All couriers</option>@for(name of couriers();track name){<option>{{name}}</option>}</select></label>
+    <label class="field">From<input class="control" type="date" [(ngModel)]="from"></label>
+    <label class="field">Through<input class="control" type="date" [(ngModel)]="to"></label>
+    <label class="field">Destination city<select class="control" aria-label="Filter destination city" [(ngModel)]="city"><option value="">All cities</option>@for(name of cities();track name){<option>{{name}}</option>}</select></label>
+    <label class="field">Product<select class="control" [(ngModel)]="product"><option value="">All products</option>@for(row of store.entries('products');track row.id){<option [value]="row.id">{{row.values['name']}}</option>}</select></label>
+    <label class="field">Store<select class="control" [(ngModel)]="client"><option value="">All stores</option>@for(row of store.entries('clients');track row.id){<option [value]="row.id">{{row.values['name']}}</option>}</select></label>
+    <label class="field">Account type<select class="control" [(ngModel)]="account"><option value="">All accounts</option><option>Retail</option><option>Corporate</option></select></label>
+    <label class="field">Compare actual parcel weight (g)<input class="control" type="number" min="1" [(ngModel)]="weight"></label>
+  </div>
+  @if(highlights().length){
+    <dl class="metrics-list">@for(item of highlights();track item.label){<dt>{{item.label}}</dt><dd>{{item.couriers}}</dd>}</dl>
+  }@else{<p class="muted">Rankings require comparable observations with at least ten finalized parcels per courier, complete cost records, and the same period, city and currency.</p>}
+  @if(outstanding().length){
+    <h3>Outstanding COD by currency</h3><dl class="metrics-list">
+      @for(balance of outstanding();track balance.currency){<dt>{{balance.currency}}</dt><dd>{{amount(balance.amount,balance.currency)}}{{balance.unknown?' · incomplete':''}}</dd>}
+    </dl>
+  }
+  @if(batches().length){
+    <h3 id="courier-transfer-heading">Bank transfer reconciliation</h3>
+    <div class="table-scroll"><table class="data-table" aria-labelledby="courier-transfer-heading"><thead><tr><th>Batch</th><th>Bank reference</th><th>Orders</th><th>Bank total</th><th>Allocated</th><th>Unallocated</th></tr></thead>
+      <tbody>@for(batch of batches();track $index){<tr><th scope="row">{{batch.batch}}</th><td>{{batch.bank}}</td><td>{{batch.orders.size}}</td>
+        <td>{{batch.conflict?'Conflicting bank totals':amount(batch.bankTotal,batch.currency)}}</td><td>{{amount(batch.allocated,batch.currency)}}</td>
+        <td>{{amount(batch.difference,batch.currency)}}</td></tr>}</tbody></table></div>
+  }
+  @if(observations().length){
+    <h3>Recorded performance</h3>
+    <div class="table-scroll"><table class="data-table"><thead><tr><th>Courier</th><th>Period end</th><th>City</th><th>Delivery success</th><th>RTO</th><th>Delivery days</th><th>Settlement days</th><th>Expenditure</th><th>Cost per delivered order</th></tr></thead>
+      <tbody>@for(item of observations();track item.row.id){<tr><th scope="row">{{name(item.row)}}</th>
+        <td>{{item.row.values['date']??'N/A'}}</td><td>{{item.row.values['destinationCity']??'N/A'}}</td><td>{{pct(item.deliverySuccess)}}</td><td>{{pct(item.rtoRate)}}</td>
+        <td>{{item.row.values['averageDelivery']??'N/A'}}</td><td>{{item.row.values['averageSettlement']??'N/A'}}</td>
+        <td>{{amount(item.courierExpense,item.row.values['currency'])}}</td><td>{{amount(item.perDelivery,item.row.values['currency'])}}</td></tr>}</tbody>
+    </table></div>
+    @if(chart().labels.length){<div class="records-chart"><tl-chart kind="bar" [labels]="chart().labels" [series]="chart().series" [summary]="chart().summary" /></div>}
+  }
+  @if(quotes().length){
+    <h3>Quoted and estimated costs</h3>
+    <div class="table-scroll"><table class="data-table"><thead><tr><th>Courier</th><th>City</th><th>250 g</th><th>500 g</th><th>1 kg</th><th>Chargeable weight</th><th>Estimated outbound</th><th>Quote expiry</th></tr></thead>
+      <tbody>@for(item of quotes();track item.row.id){<tr><th scope="row">{{name(item.row)}}</th><td>{{item.row.values['destinationCity']??'N/A'}}</td>
+        <td>{{amount($any(item.row.values['rate250'])??null,item.row.values['currency'])}}</td><td>{{amount($any(item.row.values['rate500'])??null,item.row.values['currency'])}}</td>
+        <td>{{amount($any(item.row.values['rate1000'])??null,item.row.values['currency'])}}</td><td>{{item.chargeableWeight===null?'N/A':item.chargeableWeight+' g'}}</td>
+        <td>{{amount(item.quotedTotal,item.row.values['currency'])}}</td><td>{{item.row.values['expiry']??'N/A'}}</td></tr>}</tbody>
+    </table></div>
+  }
+</details>

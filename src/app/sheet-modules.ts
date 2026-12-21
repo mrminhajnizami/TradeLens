@@ -52,8 +52,8 @@ const costingOutputs=[
   out('maxAcquisition','Maximum affordable acquisition cost'),out('estimatedRoas','Estimated ROAS','number'),
   out('financialStatus','Financial qualification','text'),...importedEstimates,
 ];
-export const pakistanTemplate=template('pakistan','Own Website — Pakistan','products',[
-  name('Product name'),out('recordId','Product ID','text'),text('category','Category'),url('image','Product image'),f('description','Product description','notes'),
+const pakistanColumns=[
+  name('Product name'),out('recordId','TradeLens record ID','text'),text('category','Category'),url('image','Product image'),f('description','Product description','notes'),
   url('supplierUrl','Source link'),url('competitorUrl','Competitor listing link'),url('url','Own website product link'),supplier,text('supplierName','Supplier name'),
   text('supplierLocation','Supplier location'),count('supplierRating','Supplier rating (0–100)'),f('supplierValidated','Supplier evidence validated','checkbox'),
   count('moq','Minimum order quantity'),...costingInputs,money('competitorPrice','Competitor price'),count('sales','Monthly sales'),
@@ -61,7 +61,34 @@ export const pakistanTemplate=template('pakistan','Own Website — Pakistan','pr
   choose('saturation','Competition level',['Low','Medium','High']),count('priceStability','Price stability (0–100)'),count('delivery','Supplier delivery days'),
   url('trendsUrl','Google Trends link'),url('metaLibraryUrl','Meta Ads Library link'),date('date','Research date'),
   choose('evidenceType','Evidence type',['Verified','Estimated','Mixed']),platform,market,client,...costingOutputs,out('inventoryCapital','Capital required for inventory'),
-  risk,compliance,out('completeness','Evidence completeness','percent'),choose('status','Research status',statuses),out('verdict','Recommendation','text'),notes,
+  risk,compliance,out('completeness','Evidence completeness','percent'),choose('status','Research status',[...statuses,'Priority validation','Conditional research','Hold / rework']),out('verdict','Recommendation','text'),notes,
+
+  count('researchRank','Research rank'),text('workbookProductId','Product ID'),text('listedMoq','MOQ (as listed)'),
+  money('importedTotalCost','Estimated total cost'),money('importedMinimumPrice','Min sale price for 20% margin'),
+  money('importedMaxAd','Max ad cost for 20% margin'),text('importedFinancialStatus','Financial status'),
+  f('observedDemand','Demand evidence (listing sold count, period unknown)','notes'),f('competitionNotes','Competition / risk notes','notes'),
+  text('sourceLinkType','Source link type'),f('supplierQuoteStatus','Supplier quote / exact variant status','notes'),
+];
+const pakistanLayout=[
+  ['name','Product name'],['supplierUrl','Source link'],['url','Listing link'],['cost','Source price'],['price','Sale price'],
+  ['currency','Currency'],['researchRank','Research rank'],['workbookProductId','Product ID'],['market','Market'],['category','Category'],
+  ['supplierName','Supplier name'],['listedMoq','MOQ (as listed)'],['shipping','Inbound transport'],['packaging','Packaging cost'],
+  ['courierCost','Courier charge'],['acquisitionCost','Ad cost per delivered order'],['rtoCost','RTO allowance'],['otherCost','Other overhead'],
+  ['handlingCost','Extra handling cost'],['taxRate','Tax reserve (%)'],['marketRate','Marketplace fee (%)'],
+  ['importedTotalCost','Estimated total cost'],['importedProfit','Estimated profit'],['importedMargin','Profit margin (%)'],
+  ['importedRoi','ROI (%)'],['importedMinimumPrice','Min sale price for 20% margin'],['importedMaxAd','Max ad cost for 20% margin'],
+  ['importedFinancialStatus','Financial status'],['status','Research status'],['observedDemand','Demand evidence (listing sold count, period unknown)'],
+  ['source','Demand evidence link'],['sales','Monthly sales'],['activeListings','Active listings'],['competitionNotes','Competition / risk notes'],
+  ['date','Research date'],['sourceLinkType','Source link type'],['supplierQuoteStatus','Supplier quote / exact variant status'],
+];
+const pakistanLiveResults:Record<string,string>={totalCost:'TradeLens total cost',unit:'TradeLens estimated profit',
+  margin:'TradeLens margin (%)',roi:'TradeLens ROI (%)',targetPrice:'TradeLens target price',maxAcquisition:'TradeLens ad budget ceiling'};
+export const pakistanTemplate=template('pakistan','Own Website — Pakistan','products',[
+  ...pakistanLayout.map(([key,label])=>({...pakistanColumns.find(column=>column.key===key)!,label,hidden:false})),
+  ...pakistanColumns.filter(column=>!pakistanLayout.some(([key])=>key===column.key)).map(column=>({
+    ...column,label:pakistanLiveResults[column.key]??column.label,hidden:!Object.hasOwn(pakistanLiveResults,column.key)&&
+      !['targetMargin','verdict','financialStatus','completeness','breakEven','estimatedRoas','inventoryCapital'].includes(column.key),
+  })),
 ],pakistanDefaults);
 const suppliers=[
   name('Supplier name'),out('recordId','Supplier ID','text'),product,url('url','Supplier website'),text('contact','Contact person'),text('phone','Phone'),text('email','Email'),
@@ -136,6 +163,64 @@ const pnl=[
   out('codDue','Outstanding COD'),out('cashIn','Cash received'),out('cashOut','Recorded cash outflows'),out('cashFlow','Recorded cash flow'),notes,
 ];
 
+const accountType=choose('accountType','Account type',['Retail','Corporate']);
+const courierIdentity=[
+  text('courierCode','Courier ID'),text('courierName','Courier name'),accountType,text('originCity','Origin city'),
+  text('destinationCity','Destination city'),currency,
+];
+const courierRates=[
+  name('Quotation name'),...courierIdentity,text('deliveryZone','Delivery zone'),money('rate250','250g rate'),money('rate500','500g rate'),
+  money('rate1000','1kg rate'),money('additionalWeightFee','Additional weight charge per increment'),count('weightStep','Weight increment (g)'),
+  count('actualWeight','Actual weight (g)'),count('volumetricWeight','Quoted volumetric weight (g)'),count('length','Parcel length (cm)'),
+  count('width','Parcel width (cm)'),count('height','Parcel height (cm)'),count('volumeDivisor','Volume divisor (cm³ per gram)'),
+  choose('codChargeType','COD fee type',['Fixed','Percentage']),money('codAmount','COD amount'),money('codFixed','COD fixed charge'),
+  f('codRate','COD percentage charge (%)','percentage'),money('minimumCodFee','Minimum COD fee'),
+  money('rtoFee','Return-to-origin fee'),money('reverseFee','Reverse logistics fee'),
+  choose('fuelType','Fuel surcharge type',['Fixed','Percentage']),count('fuelCharge','Fuel surcharge amount or rate'),
+  choose('gstType','GST type',['Fixed','Percentage']),count('gstCharge','GST amount or rate'),
+  money('withholding','Applicable withholding deductions'),money('pickupFee','Pickup charges'),money('insuranceFee','Insurance charges'),
+  count('minimumMonthly','Minimum monthly shipments'),count('quotedDelivery','Delivery duration (days)'),count('quotedSettlement','Settlement duration (days)'),
+  date('date','Quotation date'),date('expiry','Quotation expiry date'),url('url','Official source link'),out('attachment','Agreement attachment','text'),
+  out('chargeableWeight','Chargeable weight (g)','number'),out('calculatedCodFee','Calculated COD fee'),out('quotedTotal','Estimated outbound quote'),notes,
+];
+const courierPerformance=[
+  name('Observation name'),...courierIdentity,product,client,date('start','Period start'),date('date','Period end'),
+  count('dispatched','Total dispatched orders'),count('deliveredOrders','Delivered orders'),count('pendingParcels','Pending orders'),
+  count('rtoOrders','Returned orders'),count('lost','Lost parcels'),count('damagedParcels','Damaged parcels'),
+  count('onTime','On-time deliveries'),count('late','Late deliveries'),count('averageDelivery','Average delivery days'),
+  money('outboundExpense','Outbound shipping expenditure'),money('courierCodExpense','COD collection fees'),
+  money('returnExpense','Return shipping expenditure'),money('serviceSurcharges','Service surcharges'),money('additionalCourierExpense','Additional courier expenses'),
+  out('courierExpense','Total courier expenditure'),out('deliverySuccess','Delivery success rate (%)','percent'),out('rtoRate','RTO rate (%)','percent'),
+  out('finalizedSuccess','Finalized delivery success rate (%)','percent'),out('onTimeRate','On-time delivery rate (%)','percent'),
+  out('perDispatch','Average cost per dispatched order'),out('perDelivery','Effective cost per delivered order'),
+  count('averageSettlement','Average settlement time (days)'),money('observedCodOutstanding','Outstanding COD per statement'),
+  count('complaints','Complaint count'),count('resolvedComplaints','Resolved complaints'),out('courierRecommendation','Courier performance recommendation','text'),notes,
+];
+const remittances=[
+  name('Statement line reference'),required(order),out('linkedTracking','Tracking number','text'),out('linkedProduct','Product ID','text'),
+  text('courierName','Courier company'),currency,out('linkedDispatch','Dispatch date','text'),out('linkedDelivery','Delivery date','text'),
+  money('codAmount','COD amount'),money('bookingCharge','Courier charges'),money('codServiceCharge','COD service fee'),
+  money('withholding','Applicable tax deductions'),money('otherDeductions','Other deductions'),money('paidSeparately','Charges paid separately'),
+  out('expectedRemittance','Expected settlement amount'),date('expectedSettlement','Expected settlement date'),money('receivedAmount','Actual received amount'),
+  date('receivedOn','Actual settlement date'),text('batch','Settlement batch ID'),text('bankRef','Bank transaction reference'),money('bankAmount','Bank transfer total (optional)'),
+  out('orderReceived','Total received for order'),out('remittanceOutstanding','Outstanding amount'),out('paymentDiscrepancy','Payment discrepancy'),
+  out('settlementDelay','Settlement delay (days)','number'),out('remittanceStatus','Payment status','text'),notes,
+];
+const courierReturns=[
+  name('Courier return reference'),...courierIdentity,order,relation('linkedReturn','Confirmed return','returns'),product,client,date('date','Observation date'),
+  choose('returnOutcome','Courier outcome',['Returned to Origin','Delivered-order return','Lost','Damaged']),text('tracking','Tracking number'),
+  text('returnReason','Reason'),money('courierReturnCharge','Courier return charge'),money('claim','Claim recovered'),notes,
+];
+const courierPickup=[
+  name('Pickup request'),out('recordId','Pickup request ID','text'),text('courierName','Courier company'),currency,
+  f('pickupAddress','Pickup address','notes'),date('date','Pickup date'),text('scheduledTime','Scheduled time'),
+  count('parcelCount','Number of parcels'),count('actualWeight','Total parcel weight (g)'),f('associatedOrders','Associated order IDs','notes'),
+  f('trackingNumbers','Tracking numbers','notes'),money('codAmount','Total COD amount'),
+  choose('pickupStatus','Pickup status',['Requested','Scheduled','Collected','Cancelled','Failed Pickup']),
+  text('actualTime','Actual pickup time'),f('handover','Handover confirmed','checkbox'),out('attachment','Booking receipt attachment','text'),notes,
+];
+const courierTemplate=(id:string,label:string,columns:SheetColumn[],kind:string)=>template(id,label,'courier-records',columns,{courierKind:kind,currency:'PKR'});
+
 export const sheetModules=[
   {id:'supplier-research',title:'Supplier Research',templates:[
     template('pk-wholesale','Pakistani wholesalers','suppliers',suppliers,{country:'Pakistan',currency:'PKR'}),
@@ -173,6 +258,14 @@ export const sheetModules=[
     template('rto-returns','Return to Origin','returns',returns,{returnKind:'Return to Origin',resolution:'Pending'}),
     template('delivered-returns','Delivered-order returns','returns',returns,{returnKind:'Delivered-order return',resolution:'Pending'}),
     template('refund-register','Refund register','returns',returns,{returnKind:'Refund only',resolution:'Pending'}),
+  ]},
+  {id:'courier-management',title:'Courier Management & Performance',templates:[
+    courierTemplate('courier-rate','Courier Rate Comparison',courierRates,'quote'),
+    courierTemplate('courier-agreement','Courier Company Agreements',courierRates,'agreement'),
+    courierTemplate('courier-performance','Courier Performance Tracking',courierPerformance,'performance'),
+    courierTemplate('courier-remittance','COD Remittance Reconciliation',remittances,'remittance'),
+    courierTemplate('courier-return','Courier Return Analysis',courierReturns,'return'),
+    courierTemplate('courier-pickup','Pickup Management',courierPickup,'pickup'),
   ]},
   {id:'profit-loss',title:'Profit and Loss',templates:[
     template('daily-pnl','Daily P&L','financial-periods',pnl),template('weekly-pnl','Weekly P&L','financial-periods',pnl),

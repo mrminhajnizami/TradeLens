@@ -12,9 +12,11 @@ import { currencyIn, customKinds, defaultHuntingSheet, examplePreset, makeSheet,
 import { UrlInput } from './url-input';
 import { Workspace } from './workspace';
 import { advertisingMetrics, financialPeriod, outstandingCod, stockMetrics } from './operations';
+import { courierPerformance, courierQuote, remittanceMetrics } from './courier';
+import { CourierDashboard } from './courier-dashboard';
 import { moduleTemplates, sheetModules } from './sheet-modules';
 const moduleTemplateIds=new Set(sheetModules.flatMap(module=>moduleTemplates(module.id).map(template=>template.id)));
-const effectCollections=['orders','movements','returns','advertising'];
+const effectCollections=['orders','movements','returns','advertising','courier-records'];
 
 interface SheetDraft {id:string; scope:string; previous?:Entry; values:Values; error?:string;}
 type FeeUnit=''|'amount'|'percent';
@@ -27,7 +29,7 @@ const membership=(row:Entry)=>String(row.values[membershipKey]??(row.collection=
 const defaultsKey=(sheet:string,key:string)=>'sheetDefault_'+sheet+'_'+key;
 const fieldsForImport=(columns:SheetColumn[])=>columns.filter(column=>column.kind!=='output');
 
-@Component({selector:'tl-hunting-sheet',imports:[FormsModule,RouterLink,LucideAngularModule,UrlInput],templateUrl:'./hunting-sheet.html'})
+@Component({selector:'tl-hunting-sheet',imports:[FormsModule,RouterLink,LucideAngularModule,UrlInput,CourierDashboard],templateUrl:'./hunting-sheet.html'})
 export class HuntingSheet {
   readonly store=inject(Workspace);
   readonly moduleId=input('hunting-sheet');
@@ -40,7 +42,9 @@ export class HuntingSheet {
   readonly baseSheet=computed(()=>this.module()?makeSheet(this.templates()[0].id,'default-'+this.moduleId(),this.templates()[0].name):defaultHuntingSheet);
   readonly linkedProduct=computed(()=>this.store.entries('products').find(row=>row.id===this.route.snapshot.queryParamMap.get('product')));
   readonly linkedOrder=computed(()=>this.store.entries('orders').find(row=>row.id===this.route.snapshot.queryParamMap.get('order')));
-  readonly operationalRows=computed(()=>['orders','returns','expenses','movements','inventory','clients'].flatMap(collection=>this.store.entries(collection)));
+  readonly linkedCourierQuote=computed(()=>this.store.entries('courier-records').find(row=>row.id===this.route.snapshot.queryParamMap.get('courierQuote')));
+  readonly operatingCourierRows=computed(()=>this.store.entries('courier-records'));
+  readonly operationalRows=computed(()=>['orders','returns','expenses','movements','inventory','clients','courier-records'].flatMap(collection=>this.store.entries(collection)));
   readonly importMode=signal<'append'|'merge'|'replace'>('append');
   readonly retainedImportColumns=signal<SheetColumn[]>([]);
   readonly filterOperator=signal<'contains'|'equals'|'gte'|'lte'|'empty'>('contains');
@@ -61,6 +65,10 @@ export class HuntingSheet {
   private draftBaseline='';
   private draftWrite=Promise.resolve();
   constructor(){
+    effect(()=>{
+      if(this.moduleId()==='courier-management'&&this.route.snapshot.queryParamMap.has('order'))
+        this.linkedSheet.set('default-courier-remittance');
+    });
     effect(()=>{
       if(!this.store.ready())return;
       const scope=this.scope();
@@ -108,6 +116,10 @@ export class HuntingSheet {
   readonly defaultValue=signal<Value>(null);
   readonly bulkKey=signal('');
   readonly destination=signal('');
+  readonly bulkBatch=signal('');
+  readonly bulkBankRef=signal('');
+  readonly bulkReceivedOn=signal('');
+  readonly bulkBankAmount=signal<number|null>(null);
   readonly destinations=computed(()=>this.sheetList().filter(sheet=>!sheet.archived&&sheet.id!==this.sheet().id&&
     sheetTemplate(sheet.template).collection===this.collection()));
   readonly bulkValue=signal<Value>(null);
@@ -121,6 +133,7 @@ export class HuntingSheet {
   readonly presetSource=signal('');
   readonly presetVerified=signal('');
   readonly mappingName=signal('');
+  readonly stagedSheet=signal<HuntingConfig|null>(null);
   readonly rawImport=signal<ImportState|null>(null);
   readonly feeUnit=signal<FeeUnit>('');
   readonly nameFromLinks=signal(false);
@@ -157,17 +170,22 @@ export class HuntingSheet {
   readonly sheetList=computed(()=>{
     const saved=this.store.prefs().huntingSheets.filter(sheet=>this.templates().some(template=>template.id===sheet.template));
     const base=this.baseSheet();
-    const builtIns=this.moduleId()==='inventory-sheets'?[base,makeSheet('stock-purchases','default-stock-purchases','Inventory purchases')]:[base];
+    const addition=this.moduleId()==='inventory-sheets'?makeSheet('stock-purchases','default-stock-purchases','Inventory purchases'):
+      this.moduleId()==='courier-management'?makeSheet('courier-remittance','default-courier-remittance','COD Remittance Reconciliation'):null;
+    const builtIns=addition?[base,addition]:[base];
     return [...builtIns.map(sheet=>saved.find(item=>item.id===sheet.id)??sheet),...saved.filter(sheet=>!builtIns.some(item=>item.id===sheet.id))];
   });
-  readonly activeSheetId=computed(()=>this.module()?this.store.prefs().huntingModuleActive[this.moduleId()]:this.store.prefs().huntingActive);
-  readonly sheet=computed(()=>this.sheetList().find(item=>item.id===this.activeSheetId()&&!item.archived)??this.sheetList()[0]);
+  readonly linkedSheet=signal('');
+  readonly activeSheetId=computed(()=>this.linkedSheet()||(this.module()?this.store.prefs().huntingModuleActive[this.moduleId()]:this.store.prefs().huntingActive));
+  readonly sheet=computed(()=>this.stagedSheet()??this.sheetList().find(item=>item.id===this.activeSheetId()&&!item.archived)??this.sheetList()[0]);
   private activeChange(current:ReturnType<Workspace['prefs']>,id:string){
     return this.module()?{huntingModuleActive:{...current.huntingModuleActive,[this.moduleId()]:id}}:{huntingActive:id};
   }
   readonly collection=computed(()=>sheetTemplate(this.sheet().template).collection);
   readonly allColumns=computed(()=>{
-    const columns=this.sheet().columns;
+    const sheet=this.sheet();
+    const columns=sheet.template==='pakistan'?[...sheet.columns,...templateColumns(sheet.template).filter(column=>!sheet.columns.some(existing=>existing.key===column.key||
+      existing.label.toLowerCase()===column.label.toLowerCase()))]:sheet.columns;
     return [...columns,...this.retainedImportColumns(),...templateColumns(this.sheet().template).filter(column=>
       ['targetMargin','targetPrice','minimumProfitPrice','costingReviewed','sales','last30','soldListings'].includes(column.key)&&!columns.some(current=>current.key===column.key)
     ).map(column=>({...column,hidden:true}))];
@@ -222,8 +240,9 @@ export class HuntingSheet {
   private previewRows(state:ImportState|null,sheet:HuntingConfig,manual:boolean){
     if(!state)return {valid:[],errors:[],warnings:[],grid:[],inferredFee:false};
     const fixes=manual?this.fixes():{};
+    const ledger=sheet.template==='courier-remittance'&&state.mapping.includes('order');
     const derive=manual?this.nameFromLinks():state.mapping.some(key=>['supplierUrl','url','competitorUrl'].includes(key));
-    const columns=manual?this.editableColumns():fieldsForImport(sheet.columns), missing=columns.filter(column=>column.required&&!state.mapping.includes(column.key)&&!(column.key==='name'&&(derive||this.temporaryNames()))&&
+    const columns=manual?this.editableColumns():fieldsForImport(sheet.columns), missing=columns.filter(column=>column.required&&!state.mapping.includes(column.key)&&!(column.key==='name'&&(derive||this.temporaryNames()||ledger))&&
       !(this.applyImportDefaults()&&hasValue(sheet.defaults[column.key])));
     const grid:ImportGridRow[]=[];
     let inferredFee=false;
@@ -309,6 +328,7 @@ export class HuntingSheet {
           if(afterTax!==null&&afterTax>=delivered&&!hasValue(mapped['tax']?.value))values['tax']=afterTax-delivered;
         }
         if(gridRow.fee!==undefined)throw new Error('Choose whether Marketplace fee is a percentage or a currency amount.');
+        if(!hasValue(values['name'])&&ledger&&values['order'])values['name']='COD · '+enumValue(mapped['order']?.value,'statement line '+line);
         if(!hasValue(values['name'])&&this.temporaryNames()){
           values['name']='Unidentified item · '+tab.name+' · row '+line;
           values['status']='Draft';
@@ -365,6 +385,7 @@ export class HuntingSheet {
   }
   cancelImport() {
     this.rawImport.set(null);
+    this.stagedSheet.set(null);
     this.retainedImportColumns.set([]);
     this.importMode.set('append');
     this.batchTabs.set([]);
@@ -386,6 +407,7 @@ export class HuntingSheet {
   async selectSheet(id:string) {
     if(this.saving()||this.spreadsheetBusy())return;
     await this.draftWrite;
+    if(this.linkedSheet())this.linkedSheet.set(id);
     await this.store.settings(current=>this.activeChange(current,id)).catch(error=>this.store.notify(error,true));
     this.page.set(1);this.query.set('');this.selected.set([]);this.editing.set(null);this.panel.set('');
   }
@@ -409,7 +431,10 @@ export class HuntingSheet {
       // Transferred values become explicit so another sheet cannot silently change them.
       delete values[key];
     }
-    if(copy&&effectCollections.includes(row.collection))values['sheetSnapshot']=true;
+    if(copy){
+      if(effectCollections.includes(row.collection))values['sheetSnapshot']=true;
+      if(row.collection==='courier-records')delete values['attachment'];
+    }
     return copy?createEntry(row.collection,values):{...row,values};
   }
   async transferRows(copy:boolean) {
@@ -506,6 +531,7 @@ export class HuntingSheet {
     const values:Values={[membershipKey]:sheet.id,currency:template.defaults?.['currency']??prefs.currency,
       market:template.defaults?.['market']??prefs.market,platform:template.defaults?.['platform']??template.platform??prefs.platform,targetMargin:prefs.targetMargin};
     if(template.collection==='products'){values['status']='Draft';}
+    if(template.collection==='courier-records')values['courierKind']=template.defaults?.['courierKind']??null;
     if(['pakistan','domestic-costing','international-costing','dropship-costing'].includes(template.id)){
       values['investmentBasis']='Total cost';
       values['feeBase']='Total revenue';
@@ -609,10 +635,17 @@ export class HuntingSheet {
     requestAnimationFrame(()=>this.draftGrid()?.nativeElement.querySelector<HTMLElement>('[data-row="'+id+'"] [data-column="name"]')?.focus());
   }
   addLinked(){
-    const product=this.linkedProduct(),order=this.linkedOrder();
+    const product=this.linkedProduct(),order=this.linkedOrder(),quote=this.linkedCourierQuote();
     const values=this.newValues();
-    if(order&&this.collection()==='returns'){
+    if(order&&this.sheet().template==='courier-remittance'){
+      this.add({...values,name:'COD · '+order.values['name'],order:order.id,currency:order.values['currency']??values['currency'],
+        courierName:order.values['courier']??null,codAmount:order.values['collected']??order.values['orderAmount']??null,
+        expectedSettlement:order.values['settlementDue']??null});
+    }else if(order&&this.collection()==='returns'){
       this.add({...values,order:order.id,product:order.values['product']??null,currency:order.values['currency']??values['currency'],date:dateOnly()});
+    }else if(quote&&this.collection()==='quotes'){
+      this.add({...values,name:quote.values['name']+' · product costing',currency:quote.values['currency']??values['currency'],
+        courierCost:courierQuote(quote.values).quotedTotal});
     }else if(product){
       const details:Values=this.collection()==='quotes'?{
         name:product.values['name']+' · costing',currency:product.values['currency']??values['currency'],price:product.values['price']??null,
@@ -632,6 +665,7 @@ export class HuntingSheet {
   relationOptions(column:SheetColumn){return this.store.entries(column.relation??'').filter(row=>!row.values['originProduct']);}
   duplicate(row:SheetDraft) {
     const values=Object.fromEntries(Object.entries(row.values).filter(([key])=>!key.startsWith('sheetDefault_')));
+    if(this.collection()==='courier-records')delete values['attachment'];
     this.add({...values,name:enumValue(values['name'])+' (copy)',...(effectCollections.includes(this.collection())?{sheetSnapshot:true}:{})});
   }
   updateDraft(row:SheetDraft) {
@@ -694,6 +728,22 @@ export class HuntingSheet {
       for(const entry of this.source().filter(row=>this.selected().includes(row.id)))this.change(this.asDraft(entry),column.key,value);
       this.store.notify('Bulk changes are ready to review. Select Save changes to commit them.');
     }catch(error){this.store.notify(error,true);}
+  }
+  stageCourierBatch(){
+    const batch=this.bulkBatch().trim(), bankRef=this.bulkBankRef().trim(), receivedOn=this.bulkReceivedOn();
+    if(!batch||!bankRef||!receivedOn)return;
+    const selected=this.source().filter(row=>this.selected().includes(row.id)&&row.values['sheetSnapshot']!==true);
+    if(!selected.length)return;
+    if(new Set(selected.map(row=>row.values['currency'])).size!==1){
+      this.store.notify('Select remittance lines in one currency before allocating a single transfer.',true);return;
+    }
+    this.previousDrafts.set(this.draftItems());
+    for(const [index,row] of selected.entries()){
+      const draft=this.asDraft(row);
+      this.updateDraft({...draft,values:{...draft.values,batch,bankRef,receivedOn,
+        bankAmount:index===0?this.bulkBankAmount():null},error:undefined});
+    }
+    this.store.notify('Review the transfer reference and individual amounts, then save the changes.');
   }
   undo() {
     const previous=this.previousDrafts();
@@ -765,7 +815,17 @@ export class HuntingSheet {
     try {
       const tabs=await readHuntingWorkbook(file);
       if(scope!==this.scope())return;
-      this.rawImport.set({name:file.name,tabs,tab:0,header:0,mapping:[],scope});
+      const pakistanTab=tabs.findIndex(tab=>tab.rows.slice(0,10).some(row=>{
+        const headers=new Set(row.map(cell=>normalizeHeader(enumValue(cell.value))));
+        return ['productname','researchrank','moqaslisted','demandevidencelink'].every(key=>headers.has(key));
+      }));
+      if(pakistanTab>=0&&this.moduleId()==='hunting-sheet'&&this.sheet().template!=='pakistan'){
+        this.stagedSheet.set(makeSheet('pakistan',crypto.randomUUID(),tabs[pakistanTab].name));
+      }
+      this.rawImport.set({name:file.name,tabs,tab:0,header:0,mapping:[],scope:this.scope()});
+      if(pakistanTab>=0&&this.sheet().template==='pakistan'){
+        this.selectImportTab(pakistanTab);return;
+      }
       const best=tabs.map(tab=>this.bestHeading(tab).score);
       this.selectImportTab(best.indexOf(best.reduce((max,score)=>Math.max(max,score),-1)));
     }catch(error){this.store.notify(error,true);}
@@ -851,7 +911,7 @@ export class HuntingSheet {
     const options=this.relationOptions(column);
     const exact=options.find(row=>row.id===needle);
     if(exact)return exact.id;
-    const matches=options.filter(row=>['name','sku'].some(key=>enumValue(row.values[key]).trim().toLowerCase()===needle));
+    const matches=options.filter(row=>(column.relation==='orders'?['name','tracking']:['name','sku']).some(key=>enumValue(row.values[key]).trim().toLowerCase()===needle));
     if(matches.length===1)return matches[0].id;
     throw new Error('Use a valid and unique '+column.label+' ID, name or SKU.');
   }
@@ -934,8 +994,11 @@ export class HuntingSheet {
       const valid=[...new Map(preview.valid.map(row=>[key(row),row])).values()];
       const active=this.sheet();
       const importedColumns=this.retainedImportColumns().filter(column=>this.activeImport()?.mapping.includes(column.key));
-      const settings:Parameters<Workspace['settings']>[0]|undefined=importedColumns.length?current=>({
-        huntingSheets:[...current.huntingSheets.filter(item=>item.id!==active.id),{...active,columns:[...active.columns,...importedColumns]}],
+      const staged=!!this.stagedSheet();
+      const layout=this.allColumns().filter(column=>!this.retainedImportColumns().some(item=>item.key===column.key)||importedColumns.some(item=>item.key===column.key));
+      const settings:Parameters<Workspace['settings']>[0]|undefined=importedColumns.length||staged||layout.length!==active.columns.length?current=>({
+        huntingSheets:[...current.huntingSheets.filter(item=>item.id!==active.id),{...active,columns:layout}],
+        ...(staged?this.activeChange(current,active.id):{}),
       }):undefined;
       let saved=0;
       if(mode==='append'&&!settings)saved=await this.store.importSpreadsheet(preview.valid,key);
@@ -962,6 +1025,7 @@ export class HuntingSheet {
       }
       this.store.notify((saved?saved+' imported, ':'No records added. ')+(preview.valid.length-saved)+' duplicates skipped.'+(preview.errors.length?' '+preview.errors.length+' invalid rows skipped.':''));
       this.cancelImport();
+      if(active.template==='pakistan'){this.query.set('');this.page.set(1);}
     }catch(error){this.store.notify(error,true);}
     finally{this.spreadsheetBusy.set(false);}
   }
@@ -1006,7 +1070,18 @@ export class HuntingSheet {
       return {...stockMetrics(stock,this.store.entries('movements'),this.store.stock(id))};
     }
     if(collection==='advertising')return advertisingMetrics(values);
-    if(collection==='orders')return {outstanding:outstandingCod(values),settlementIdentity:values['settlementId']??null};
+    if(collection==='orders')return {outstanding:outstandingCod(values,this.operatingCourierRows().filter(row=>row.values['order']===id)),settlementIdentity:values['settlementId']??null};
+    if(collection==='courier-records'){
+      const kind=values['courierKind'];
+      if(kind==='quote'||kind==='agreement')return {...courierQuote(values),attachment:values['attachment']??null};
+      if(kind==='performance')return courierPerformance(values);
+      if(kind==='remittance'){
+        const linked=this.store.entries('orders').find(row=>row.id===values['order'])?.values;
+        return {...remittanceMetrics(values,this.operatingCourierRows(),id),linkedTracking:linked?.['tracking']??null,
+          linkedProduct:linked?.['product']??null,linkedDispatch:linked?.['dispatch']??null,linkedDelivery:linked?.['delivered']??null};
+      }
+      return {attachment:values['attachment']??null};
+    }
     if(collection==='financial-periods')return financialPeriod(values,this.operationalRows())??{};
     if(collection==='suppliers')return {age:storeAgeMonths(values['opened'])};
     if(collection==='competitors')return {deliveredPrice:competitorAssessment(values).delivered};

@@ -10,7 +10,11 @@ export const emptyCell:IncomingCell={value:null};
 export const normalizeHeader=(text:string)=>text.toLowerCase().replace(/[^a-z0-9]/g,'');
 const labels:Record<string,string[]>={
   name:['reference','name','product name','item name','item','title','product title','supplier name','competitor name'],
-  product:['product id','product sku','linked product'], supplier:['supplier id','supplier name'], order:['order id','linked order'],
+  courierName:['courier','courier company','carrier'], batch:['batch id','settlement batch','remittance batch','batch reference'],
+  bankRef:['bank reference','bank transaction','transaction id'], receivedAmount:['settled amount','paid amount','remitted amount','received'],
+  receivedOn:['settlement date','payment date','remitted on'],codAmount:['cod','cash on delivery','collection amount'],
+  bookingCharge:['booking charge','shipping fee','outbound charge'],withholding:['tax deducted','withholding tax','wht'],
+  product:['product id','product sku','linked product'], supplier:['supplier id','supplier name'], order:['order id','linked order','order number','tracking number','consignment number','cn number'],
   supplierUrl:['source link','supplier link','supplier url','source url','sourcing link','aliexpress link','catch link','dsz link'],
   url:['ebay link','ebay url','product link','product url','listing link','listing url','marketplace url','marketplace link','shopify product link','amazon link','website','ebay seller link','ebay competitor link'],
   competitorUrl:['competitor link','competitor store link','competitor url'],
@@ -18,7 +22,7 @@ const labels:Record<string,string[]>={
   sales:['monthly sales','monthly units sold','units sold per month'],
   last30:['30 day sales','units sold last 30 days','sales last 30 days'],
   soldListings:['sold listings','sold search results'],
-  price:['sale price','selling price','sell price','listing price','listed price','own website selling price','sale'],
+  price:['selling price','sale price','selling price','sell price','listing price','listed price','own website selling price','sale'],
   adRate:['ad rate','advertising rate','ads percent','ad rate percentage'],
   notes:['note','notes','remarks','comments','student remarks','empowerers remarks'],
   marketRate:['fee percentage','marketplace fee percentage','ebay fee rate'],
@@ -29,10 +33,10 @@ const labels:Record<string,string[]>={
   importedMargin:['margin percentage','margin percent','profit margin percentage','profit margin percent'],
   deliveredCost:['price with delivery'], landedWithTax:['final price after tax'],
   acquisitionCost:['ad charges','meta ads cost','advertising cost per delivered order','ad cost per delivered order','meta ad cost per delivered order'],
-  shipping:['inbound transportation','inbound freight','transportation cost per unit'],
-  courierCost:['outbound courier','courier charge','courier fee','delivery cost per order'],
-  packaging:['packaging cost','packing charges'],rtoCost:['rto allowance','rto cost','return to origin allowance'],
-  taxRate:['tax reserve','tax reserve percent','tax percentage'],otherCost:['overhead','other overhead','other expenses'],
+  shipping:['inbound transport per unit','inbound transportation','inbound freight','transportation cost per unit'],
+  courierCost:['outbound courier charge','outbound courier','courier charge','courier fee','delivery cost per order'],
+  packaging:['packaging per delivered order','packaging cost','packing charges'],rtoCost:['rto allowance','rto cost','return to origin allowance'],
+  taxRate:['tax reserve (% of selling revenue)','tax reserve','tax reserve percent','tax percentage'],otherCost:['overhead','other overhead','other expenses'],
   purchaseQuantity:['order quantity','purchase quantity'],targetMargin:['target margin','target profit margin'],
    tax:['amazon buying tax'],
   currency:['currency code','ccy'],
@@ -42,10 +46,10 @@ export function suggestColumn(header:string,columns:SheetColumn[],used:Set<strin
   if(!normalized)return '';
   const usable=columns.filter(column=>!used.has(column.key)&&column.kind!=='output');
   const knownOutput=['marketplacefeeperunit','landedcost','expensesunit','breakevenprice','advertisingcostunit','profitmargin'];
-  if(knownOutput.includes(normalized))return '';
-  if(!header.includes('%')&&labels['ambiguousFee'].some(label=>normalizeHeader(label)===normalized)&&usable.some(column=>column.key==='marketRate')&&!used.has('ambiguousFee'))return 'ambiguousFee';
   const direct=usable.find(column=>normalizeHeader(column.label)===normalized||normalizeHeader(column.key)===normalized);
   if(direct)return direct.key;
+  if(knownOutput.includes(normalized))return '';
+  if(!header.includes('%')&&labels['ambiguousFee'].some(label=>normalizeHeader(label)===normalized)&&usable.some(column=>column.key==='marketRate')&&!used.has('ambiguousFee'))return 'ambiguousFee';
   const alias=usable.find(column=>labels[column.key]?.some(label=>normalizeHeader(label)===normalized));
   if(alias)return alias.key;
   return usable.some(column=>column.key==='url')&&labels['supplierUrl'].some(label=>normalizeHeader(label)===normalized)?'url':'';
@@ -97,7 +101,7 @@ export async function readHuntingWorkbook(file:File):Promise<IncomingTab[]> {
 export function columnValue(cell:IncomingCell,column:SheetColumn,preferPoints=false):Value {
   if(column.kind==='url'&&cell.link)return cell.link;
   if(column.kind==='percentage'&&cell.percent&&typeof cell.value==='number'){
-    return preferPoints&&Math.abs(cell.value)>=1?cell.value:Number((cell.value*100).toPrecision(12));
+    return preferPoints&&!column.key.startsWith('imported')&&Math.abs(cell.value)>=1?cell.value:Number((cell.value*100).toPrecision(12));
   }
   return cell.value;
 }

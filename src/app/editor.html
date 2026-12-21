@@ -139,7 +139,7 @@
     @if (collection()==='account-health') {
       <section class="surface subpanel"><h2>Selling capacity</h2><p>{{snapshot()===null?'Enter the limit and current listing count.':snapshot()+' listings available'}}</p></section>
     }
-    @if (['documents','expenses'].includes(collection()) && row()) {
+    @if (['documents','expenses','courier-records'].includes(collection()) && row()) {
       <section class="surface subpanel"><h2><lucide-icon name="files" size="18"></lucide-icon> Attachment</h2>
         @if (row()!.values['attachment']) {<button class="button" (click)="downloadAttachment()">Download {{row()!.values['attachment']}}</button>}
         <label class="button attach-button">{{row()!.values['attachment']?'Replace attachment':'Upload attachment'}}<input class="sr-only" type="file" accept=".pdf,.txt,.jpg,.jpeg,.png,.webp" (change)="upload($event)"></label>

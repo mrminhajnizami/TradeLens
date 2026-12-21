@@ -20,7 +20,7 @@ async function record(page:Page,collection:string,name:string,singular:string,fi
   return new URL(page.url()).pathname.split('/').at(-1)!;
 }
 
-test('all eleven sheet modules have independent named sheets in light and dark themes',async({page})=>{
+test('all sheet modules have independent named sheets in light and dark themes',async({page})=>{
   test.setTimeout(110000);
   const modules=[{id:'hunting-sheet',title:'Hunting Sheet'},...sheetModules];
   for(const module of modules){
@@ -44,7 +44,7 @@ test('Pakistan workbook preserves 20 fixtures, unknown headers, links and percen
   const file=utils.book_new();
   utils.book_append_sheet(file,utils.aoa_to_sheet([['Readme'],['Fixture data']]),'Readme');
   const sheet=utils.aoa_to_sheet([
-    ['Product Name','Source Link','Source price per unit','Selling price','Tax reserve (% of selling revenue)','Estimated profit per unit','Supplier note (custom)'],
+    ['Product Name','Source Link','Source price','Sale price','Tax reserve (%)','Estimated profit per unit','Supplier note (custom)'],
     ...Array.from({length:20},(_,index)=>['PK fixture '+(index+1),'Supplier',1000,2500,4,300,'Wholesale quote '+(index+1)]),
   ]);
   sheet['E2'].z='0%';
@@ -61,7 +61,7 @@ test('Pakistan workbook preserves 20 fixtures, unknown headers, links and percen
   await page.reload();
   await expect(field(page,'Product name')).toHaveCount(20);
   await expect(field(page,'Currency').first()).toHaveValue('PKR');
-  for(const input of await field(page,'Tax reserve (% of selling revenue)').all())await expect(input).toHaveValue('4');
+  for(const input of await field(page,'Tax reserve (%)').all())await expect(input).toHaveValue('4');
   await expect(field(page,'Supplier note (custom)').first()).toHaveValue(/Wholesale quote/);
   const source=page.getByRole('link',{name:'Open Source',exact:true}).first();
   await expect(source).toHaveAttribute('href',/https:\/\/example\.com\/long-original\/source\?ref=\d+&item=pkr/);
@@ -75,8 +75,8 @@ test('copies named sheet structure or rows explicitly and keeps zero-valued over
     await button(page,'Add row').click();
     const draft=page.locator('tr.hunting-dirty');
     await draft.getByLabel('Product name',{exact:true}).fill(name);
-    await expect(draft.getByLabel('Outbound courier charge',{exact:true})).toHaveValue('250');
-    if(name.startsWith('Individual'))await draft.getByLabel('Outbound courier charge',{exact:true}).fill('0');
+    await expect(draft.getByLabel('Courier charge',{exact:true})).toHaveValue('250');
+    if(name.startsWith('Individual'))await draft.getByLabel('Courier charge',{exact:true}).fill('0');
     await button(page,'Save changes').click();
     await expect(draft).toHaveCount(0);
   }
@@ -87,8 +87,8 @@ test('copies named sheet structure or rows explicitly and keeps zero-valued over
   await field(page,'Default value').fill('200');
   await button(page,'Save default').click();
   await expect(page.getByRole('row').filter({has:field(page,'Product name')}).filter({has:page.getByLabel('Select Inherited courier')})
-    .getByLabel('Outbound courier charge',{exact:true})).toHaveValue('200');
-  await expect(page.getByRole('row').filter({has:page.getByLabel('Select Individual courier')}).getByLabel('Outbound courier charge',{exact:true})).toHaveValue('0');
+    .getByLabel('Courier charge',{exact:true})).toHaveValue('200');
+  await expect(page.getByRole('row').filter({has:page.getByLabel('Select Individual courier')}).getByLabel('Courier charge',{exact:true})).toHaveValue('0');
   await button(page,'New sheet').click();
   await field(page,'Sheet name').fill('Empty copy');
   await button(page,'Duplicate structure').click();
@@ -171,27 +171,50 @@ test('confirmed merge and replacement stay in their selected sheet',async({page}
     await input.setInputFiles({name:'merge-'+(++fileNumber)+'.csv',mimeType:'text/csv',buffer:Buffer.from(text)});
     await expect(field(page,'Import mode')).toBeVisible();
   };
-  await upload('Product name,Selling price,Source price per unit\nStable item,2000,1000\n');
+  await upload('Product name,Sale price,Source price\nStable item,2000,1000\n');
   await button(page,'Import products').click();
   await expect(field(page,'Product name')).toHaveValue('Stable item');
   const original=await page.getByRole('link',{name:'Open product',exact:true}).getAttribute('href');
-  await upload('Product name,Selling price\nStable item,3000\n');
+  await upload('Product name,Sale price\nStable item,3000\n');
   await field(page,'Import mode').selectOption('merge');
   page.once('dialog',dialog=>dialog.accept());
   await button(page,'Import products').click();
-  await expect(field(page,'Selling price')).toHaveValue('3000');
-  await expect(field(page,'Source price per unit')).toHaveValue('1000');
+  await expect(field(page,'Sale price')).toHaveValue('3000');
+  await expect(field(page,'Source price')).toHaveValue('1000');
   await expect(page.getByRole('link',{name:'Open product',exact:true})).toHaveAttribute('href',original!);
   await newSheet(page,'Replacement sheet','pakistan');
-  await upload('Product name,Selling price\nTo be replaced,2000\n');
+  await upload('Product name,Sale price\nTo be replaced,2000\n');
   await button(page,'Import products').click();
   await expect(field(page,'Product name')).toHaveValue('To be replaced');
-  await upload('Product name,Selling price\nReplacement,2500\n');
+  await upload('Product name,Sale price\nReplacement,2500\n');
   await field(page,'Import mode').selectOption('replace');
   page.once('dialog',dialog=>dialog.accept());
   await button(page,'Import products').click();
   await expect(field(page,'Product name')).toHaveValue('Replacement');
   await field(page,'Current sheet').selectOption({label:'Existing sheet'});
   await expect(field(page,'Product name')).toHaveValue('Stable item');
-  await expect(field(page,'Selling price')).toHaveValue('3000');
+  await expect(field(page,'Sale price')).toHaveValue('3000');
+});
+
+test('the attached Pakistan workbook imports all 20 products in rank order',async({page})=>{
+  const file=process.env.TRADELENS_PAKISTAN_WORKBOOK;
+  test.skip(!file,'Set TRADELENS_PAKISTAN_WORKBOOK to the original Pakistan workbook file.');
+  const {readFile}=await import('node:fs/promises');
+  const {read,utils}=await import('xlsx');
+  const book=read(await readFile(file!));
+  const expected=utils.sheet_to_json<Record<string,string>>(book.Sheets[book.SheetNames[0]]);
+  expect(expected).toHaveLength(20);
+  await page.goto('/hunting-sheet');
+  await field(page,'Import Excel').setInputFiles(file!);
+  await expect(page.getByText('20 valid rows · 0 with errors',{exact:true})).toBeVisible();
+  await expect(page.locator('.hunting-preview-row')).toHaveCount(20);
+  await button(page,'Import products').click();
+  await expect(page.getByText('20 imported, 0 duplicates skipped.',{exact:true})).toBeVisible();
+  await expect(field(page,'Current sheet').locator('option:checked')).toHaveText('Pakistan Product Hunting');
+  const values=(label:string)=>field(page,label).evaluateAll(inputs=>inputs.map(input=>(input as HTMLInputElement).value));
+  expect(await values('Product name')).toEqual(expected.map(row=>row['Product name']));
+  expect(await values('Product ID')).toEqual(expected.map(row=>row['Product ID']));
+  expect(await values('Monthly sales')).toEqual(Array.from({length:20},()=>''));
+  await page.reload();
+  await expect(field(page,'Product name')).toHaveCount(20);
 });

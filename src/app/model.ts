@@ -34,8 +34,8 @@ export const workspaceGroups = [
     ['meta-ads-testing','Meta Ads Testing','megaphone'],['advertising','Advertising Analytics','chart-column'],['listings','Listings','list'],
     ['account-health','Account Health','heart-pulse'],
   ]},
-  {name:'Orders and Fulfillment',primary:3,links:[
-    ['orders-cod','Orders and COD Tracking','shopping-bag'],['returns-refunds','Returns and Refunds','arrow-right-left'],['orders','Orders','clipboard-list'],
+  {name:'Orders and Fulfillment',primary:4,links:[
+    ['orders-cod','Orders and COD Tracking','shopping-bag'],['returns-refunds','Returns and Refunds','arrow-right-left'],['courier-management','Courier Management & Performance','truck'],['orders','Orders','clipboard-list'],
     ['clients','Clients and Stores','store'],['tasks','Tasks and Reminders','list-todo'],
   ]},
   {name:'Finance',primary:3,links:[
@@ -51,7 +51,7 @@ export function number(value: Value | undefined): number | null {
 export function amount(value: number | null, currency: Value | undefined): string {
   if (value === null) return 'Not provided';
   try {
-    return new Intl.NumberFormat('en', {style: 'currency', currency: String(currency || 'USD'), currencyDisplay: 'narrowSymbol'}).format(value);
+    return new Intl.NumberFormat('en', {style: 'currency', currency: String(currency || 'USD'), currencyDisplay: 'narrowSymbol',...(currency==='PKR'?{minimumFractionDigits:2,maximumFractionDigits:2}:{})}).format(value);
   } catch {
     return `${value.toFixed(2)} ${currency || ''}`.trim();
   }

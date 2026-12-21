@@ -87,7 +87,8 @@ export function templateColumns(id:string):SheetColumn[] {
 }
 export function makeSheet(templateId:string,id:string,name:string):HuntingConfig {
   const template=sheetTemplate(templateId);
-  return {id,name,template:template.id,columns:templateColumns(template.id),defaults:{
+  return {id,name,template:template.id,columns:templateColumns(template.id),
+    ...(template.id==='pakistan'?{sort:{key:'researchRank',descending:false}}:{}),defaults:{
     ...(template.platform?{platform:template.platform}:{}),
     ...template.defaults,
     ...(template.filter?.key==='status'?{status:template.filter.value}:{}),
@@ -125,7 +126,7 @@ export function parseSheetValue(column:SheetColumn,raw:Value):Value {
     if(comma>point&&(point>=0||/^[-+]?\d+,\d{1,2}$/.test(digits)))digits=digits.replaceAll('.','').replace(',','.');
     else digits=digits.replaceAll(',','');
     const numeric=typeof raw==='number'?raw:digits?Number(digits):NaN;
-    if(!Number.isFinite(numeric)||(numeric<0&&!column.key.startsWith('custom_')&&!['importedProfit','importedRoi','importedMargin'].includes(column.key))||
+    if(!Number.isFinite(numeric)||(numeric<0&&!column.key.startsWith('custom_')&&!['importedProfit','importedRoi','importedMargin','importedMaxAd'].includes(column.key))||
       column.kind==='percentage'&&!['importedRoi','importedMargin'].includes(column.key)&&(numeric<0||numeric>100))throw new Error('Enter a valid number for '+column.label+'.');
     return numeric;
   }

@@ -31,3 +31,12 @@ Cloud sheet drafts are stored in the current browser, scoped by account and shee
 5. The core tools use manual inputs and require no paid API. See the deployment guide for the documented free-plan quota snapshot and provider links. [Deployment and free-plan limits](deployment.md)
 
 Offline data still uses IndexedDB version 2. Backups carry the original IDs, new collections, sheet definitions and custom templates.
+
+## Verification and rollout status
+
+- The Netlify production build and ZIP integrity check passed. The full browser suite passed 40 tests, and all 19 calculation tests passed.
+- Browser checks covered named sheet isolation across eleven modules, light and dark themes, structure and record copies, default inheritance and explicit zero, worksheet mapping and export, confirmed merge and replace, approval and return to research, and duplicate stock and refund prevention.
+- An isolated browser profile created, backed up and restored all 22 collections. Same-origin upgrade checks confirmed that an existing record remained available.
+- The earlier DS Product Research workbook passed its Australian and USA import checks. A separate generated Pakistan workbook verified 20 rows, links, custom data, calculation discrepancies and a rate of 4 percentage points. The Pakistan workbook mentioned in the brief was unavailable for testing.
+- The SQL migration passed owner isolation, relationship, conflict, stock and duplicate-return checks in a test database. A simulated Supabase API verified sign-in, cross-device reload and reconnection of an offline draft. Signed-in writes against the production Supabase project were outside this verification.
+- The code is on the business-sheets branch. The production database migration and Netlify publication are pending. The release requires no paid service.

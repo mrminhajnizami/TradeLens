@@ -18,3 +18,9 @@ The Pakistan template uses the workbook's 37 fields in its original order. Produ
 ## Storage and release
 
 IndexedDB stays at version 2. JSON backups include courier records and user-owned attachments. Existing Supabase applications need migration **0005_courier_management.sql** after **0004_business_sheets.sql**. Both migrations can be tested before publishing. Existing netlify declarations and sign-in configuration continue to apply. The candidate preview uses its own local workspace. Imports in that preview do not change your production data.
+
+## Verification
+
+- The supplied Pakistan workbook preview showed 20 valid rows and zero errors. All 20 product names and source IDs matched the workbook in rank order, and records remained visible after refresh. Monthly sales stayed blank throughout.
+- The production build compiled successfully. Calculation tests checked 23 cases. Browser checks covered sheet isolation, the workbook import, COD installments, bank allocations, rate calculations, the performance chart, and application regressions. All three courier browser cases passed after correcting a test selector.
+- The SQL migration passed isolated PostgreSQL checks for tenant permissions, duplicate receipt prevention, multiple installments and conflicting settlement terms. The production Supabase database has not been migrated by this update. The Netlify production site still serves its previously published build.

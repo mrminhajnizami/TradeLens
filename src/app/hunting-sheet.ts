@@ -819,7 +819,9 @@ export class HuntingSheet {
         const headers=new Set(row.map(cell=>normalizeHeader(enumValue(cell.value))));
         return ['productname','researchrank','moqaslisted','demandevidencelink'].every(key=>headers.has(key));
       }));
-      if(pakistanTab>=0&&this.moduleId()==='hunting-sheet'&&this.sheet().template!=='pakistan'){
+      const active=this.sheet();
+      const matchesPakistanLayout=active.template==='pakistan'&&active.columns.some(column=>column.key==='workbookProductId');
+      if(pakistanTab>=0&&this.moduleId()==='hunting-sheet'&&!matchesPakistanLayout){
         this.stagedSheet.set(makeSheet('pakistan',crypto.randomUUID(),tabs[pakistanTab].name));
       }
       this.rawImport.set({name:file.name,tabs,tab:0,header:0,mapping:[],scope:this.scope()});

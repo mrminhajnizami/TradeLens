@@ -6,13 +6,16 @@ import { profit } from '../src/app/finance.ts';
 const costs={price:39.99,cost:12,shipping:3,currency:'USD',marketRate:13.6,fixedFee:0.4,costingReviewed:true};
 const evidence={
   ...costs,sales:120,activeListings:40,supplierRating:85,supplierValidated:true,delivery:7,priceStability:85,
+  productWeightG:200,productLengthCm:20,productWidthCm:12,productHeightCm:4,fragilityRisk:'Low',
+  expectedReturnRate:2,returnLossPerUnit:5,damageAllowance:0,supplierStockStability:'Stable',
+  videoAdPotential:'High',productComplexity:'Low',variationCount:2,seasonalDependency:'Low',productComplianceRisk:'Low',
   risk:'Low',compliance:'Passed',source:'https://example.com/observations',date:'2026-06-01',evidenceType:'Verified',confidence:'High',
 };
 
 test('high estimated profit alone has a provisional score and no approval recommendation',()=>{
   const result=researchAssessment({price:39.99,cost:12,currency:'USD',soldListings:18});
-  assert.equal(result.quality.value,100);
-  assert.equal(qualityLabel(result.quality),'Provisional · 25% covered');
+  assert.equal(result.quality.value,25);
+  assert.equal(qualityLabel(result.quality),'25 / 100 · Provisional');
   assert.equal(result.sales,null);
   assert.equal(result.demandRatio,null);
   assert.equal(result.costingComplete,false);

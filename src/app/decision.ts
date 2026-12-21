@@ -1,5 +1,5 @@
 import { Decimal } from 'decimal.js';
-import { profit, score } from './finance.ts';
+import { defaultTargetMargin, profit, score } from './finance.ts';
 import { dateOnly, number, type Values } from './model.ts';
 
 export function monthlySales(values: Values) {
@@ -8,12 +8,13 @@ export function monthlySales(values: Values) {
 
 export function costsReviewed(values:Values, estimate:ReturnType<typeof profit>) {
   return estimate!==null&&values['costingReviewed']===true&&!!values['currency']&&number(values['shipping'])!==null&&
+    (number(values['expectedReturnRate'])===null||estimate.returnAllowance!==null)&&
     (number(values['marketplaceAmount'])!==null||number(values['marketRate'])!==null);
 }
 
-export function researchAssessment(values: Values, settings: Values={}, targetMargin=20, linkedRisk=false) {
-  const estimate=profit(values);
-  const quality=score(values,settings);
+export function researchAssessment(values: Values, settings: Values={}, targetMargin=defaultTargetMargin, linkedRisk=false) {
+  const estimate=profit(values,targetMargin);
+  const quality=score(values,settings,targetMargin,estimate);
   const sales=monthlySales(values);
   const evidenceRecorded=!!(values['source']||values['evidence'])&&!!(values['date']||values['verified'])&&!!values['evidenceType'];
   const datesOrdered=!(values['periodStart']&&values['periodEnd']&&String(values['periodStart'])>String(values['periodEnd']));
@@ -23,17 +24,24 @@ export function researchAssessment(values: Values, settings: Values={}, targetMa
   const supplierValidated=values['supplierValidated']===true&&number(values['supplierRating'])!==null;
   const compliancePassed=values['compliance']==='Passed';
   const riskKnown=['Low','Medium','High','Critical'].includes(String(values['risk']));
-  const riskBlocked=linkedRisk||quality.blocked||values['risk']==='High';
-  const missing:string[]=quality.breakdown.filter(factor=>factor.weight>0&&factor.points===null).map(factor=>factor.label);
-  if(!costingComplete)missing.push('Reviewed costs, currency, shipping and marketplace fees');
+  const riskBlocked=linkedRisk||quality.blocked;
+  const complianceRiskRecorded=['Low','Medium','High','Critical'].includes(String(values['productComplianceRisk']));
+  const damage=number(values['damageAllowance']);
+  const damageRecorded=damage!==null&&damage>=0;
+  const missingFactors=quality.breakdown.filter(factor=>factor.points===null);
+  const missing:string[]=missingFactors.map(factor=>factor.label);
+  if(!costingComplete)missing.push('Reviewed costs, currency, shipping, marketplace fees and applicable return costs');
   if(!supplierValidated)missing.push('Supplier validation');
   if(!compliancePassed)missing.push('Passed compliance review');
   if(!riskKnown)missing.push('Risk assessment');
+  if(!complianceRiskRecorded)missing.push('Product compliance risk');
+  if(!damageRecorded)missing.push('Estimated damage allowance');
   if(!evidenceRecorded)missing.push('Dated source and evidence type');
   if(!datesOrdered)missing.push('Observation period dates in order');
-  if(sales===null&&!missing.includes('Market demand'))missing.push('Monthly or last 30-day sales');
-  const gates=[costingComplete,supplierValidated,compliancePassed,riskKnown,evidenceRecorded&&datesOrdered&&sales!==null];
-  const completeness=Math.floor((quality.coverage+20*gates.filter(Boolean).length)/2);
+  if(sales===null&&!missing.includes('Demand'))missing.push('Monthly or last 30-day sales');
+  const gates=[costingComplete,supplierValidated,compliancePassed,riskKnown,complianceRiskRecorded,damageRecorded,evidenceRecorded&&datesOrdered&&sales!==null];
+  const evidenceFraction=1-missingFactors.length/quality.breakdown.length;
+  const completeness=Math.floor(50*(evidenceFraction+gates.filter(Boolean).length/gates.length));
   const complete=missing.length===0;
   const target=number(values['targetMargin'])??targetMargin;
   const lowMargin=estimate!==null&&(estimate.unit<=0||estimate.margin===null||estimate.margin<target);
@@ -60,13 +68,13 @@ export function researchAssessment(values: Values, settings: Values={}, targetMa
   }else if(sales===0){
     action='Confirm the observation period and investigate the recorded zero sales before approval.';
   }
-  return {estimate,quality,sales,demandRatio,costingComplete,supplierValidated,complete,completeness,missing,verdict,action,lowMargin,
+  return {estimate,quality,sales,demandRatio,costingComplete,supplierValidated,complete,completeness,missing,verdict,action,lowMargin,approvalBlocked:riskBlocked,
     confidence:values['confidence']||'Not recorded'};
 }
 
 export function qualityLabel(quality: ReturnType<typeof score>, evidenceComplete=true) {
   if(quality.value===null)return 'Not evaluated';
-  return quality.coverage<100 ? 'Provisional · '+quality.coverage+'% covered' : quality.value===100&&!evidenceComplete?'Scored · evidence incomplete':quality.value+' / 100';
+  return quality.value+' / 100'+(quality.coverage<100||!evidenceComplete?' · Provisional':'');
 }
 
 export function storeAgeMonths(value: Values[string]|undefined, today=dateOnly()) {

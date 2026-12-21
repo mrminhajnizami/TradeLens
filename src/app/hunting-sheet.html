@@ -161,7 +161,7 @@
     @case('filters'){
       <section class="subpanel hunting-settings" aria-label="Sheet filters">
         <div class="inline-actions">
-          <select class="control" aria-label="Filter column" [(ngModel)]="filterKey">@for(column of editableColumns();track column.key){<option [value]="column.key">{{column.label}}</option>}</select>
+          <select class="control" aria-label="Filter column" [(ngModel)]="filterKey">@for(column of filterColumns();track column.key){<option [value]="column.key">{{column.label}}</option>}</select>
           <input class="control" aria-label="Filter contains" placeholder="Contains…" [(ngModel)]="filterValue">
           <button class="button primary" (click)="filterRows()">Save filter</button>
           <button class="button" (click)="filterValue.set('');filterRows()">Clear filter</button>
@@ -431,7 +431,7 @@
                       (keydown)="keyboard($event,row,column.key)" (paste)="paste($event,row,column.key)" [disabled]="saving()"></tl-url-input>
                   }
                   @default{
-                    <input class="control sheet-input" [type]="inputType(column)" [attr.aria-label]="column.label" [attr.data-column]="column.key" [attr.step]="'any'" [attr.aria-required]="column.required||null"
+                    <input class="control sheet-input" [type]="inputType(column)" [attr.aria-label]="column.label" [attr.data-column]="column.key" [attr.step]="column.integer?'1':'any'" [attr.min]="column.min??null" [attr.aria-required]="column.required||null"
                       [ngModel]="row.values[column.key]??null" (ngModelChange)="change(row,column.key,$event)"
                       (keydown)="keyboard($event,row,column.key)" (paste)="paste($event,row,column.key)" [disabled]="saving()"
                       [attr.title]="defaultState(row,column.key)||null" [attr.data-default-state]="defaultState(row,column.key)||null">

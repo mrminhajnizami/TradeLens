@@ -5,7 +5,7 @@ import { Router, RouterLink } from '@angular/router';
 import { LucideAngularModule } from 'lucide-angular';
 import { defaults, Workspace, type Theme, type WorkspaceBackup } from './workspace';
 import { currencies, markets, platforms } from './model';
-import { factors } from './finance';
+import { currentScoreConfig, factors } from './finance';
 import { download } from './files';
 import { validatePreset, type FeePreset } from './fee-presets';
 
@@ -64,18 +64,22 @@ export class Settings {
   async saveScore(){
     const score:Record<string,number>={};
     for(const factor of this.factors){
-      const weight=this.scoreSettings()[factor.key]??Number(this.store.prefs().score[factor.key]??factor.weight);
-      const key=factor.key+'Target';
-      const target=this.scoreSettings()[key]??Number(this.store.prefs().score[key]??factor.target);
-      if(!Number.isFinite(weight)||weight<0||!Number.isFinite(target)||target<=0){this.store.notify('Weights must be nonnegative and targets positive.',true);return;}
-      score[factor.key]=weight;score[key]=target;
+      const weight=Number(this.scoreValue(factor.key,factor.weight));
+      if(!Number.isFinite(weight)||weight<0||weight>100){this.store.notify('Weights must be between 0 and 100.',true);return;}
+      score[factor.key]=weight;
+      if(factor.target!==undefined){
+        const key=factor.key+'Target';
+        const target=Number(this.scoreValue(key,factor.key==='profit'?this.store.prefs().targetMargin:factor.target));
+        if(!Number.isFinite(target)||target<=0){this.store.notify('Scoring benchmarks must be positive.',true);return;}
+        score[key]=target;
+      }
     }
     if(Math.abs(this.factors.reduce((sum,factor)=>sum+score[factor.key],0)-100)>0.0001){this.store.notify('Scoring weights must add up to 100.',true);return;}
     const scoreVersion=this.store.prefs().scoreVersion+1;
     await this.run(()=>this.store.settings({score,scoreVersion,scores:{...this.store.prefs().scores,[scoreVersion]:score}}),'Scoring configuration saved.');
     this.scoreSettings.set({});
   }
-  scoreValue(key:string,fallback:number){return this.scoreSettings()[key]??this.store.prefs().score[key]??fallback;}
+  scoreValue(key:string,fallback:number){return this.scoreSettings()[key]??currentScoreConfig(this.store.prefs().score)[key]??fallback;}
   async export(){
     await this.run(async ()=>{
       const {json,exportedAt}=await this.store.backup();

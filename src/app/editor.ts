@@ -30,7 +30,7 @@ export class Editor {
   readonly draft = signal(false);
   readonly amount = amount;
   readonly text = enumValue;
-  readonly calculation = computed(()=>profit(this.values()));
+  readonly calculation = computed(()=>profit(this.values(),this.store.prefs().targetMargin));
   readonly decision = computed(()=>this.store.assessResearch(this.values(),this.collection()==='products'?this.row()?.id:undefined));
   readonly rating = computed(()=>this.decision().quality);
   readonly qualityLabel = qualityLabel;

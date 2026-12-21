@@ -245,6 +245,7 @@ export class Analysis {
     const currency=this.form()['currency'];
     const percent=(number:number|null)=>number==null?'Not evaluated':number.toFixed(2)+'%';
     return [['Revenue',amount(result.revenue,currency)],['Total cost',amount(result.totalCost,currency)],['Invested cost',amount(result.invested,currency)],
+      ['Damage allowance per sale',amount(result.damageAllowance,currency)],['Return allowance per sale',amount(result.returnAllowance,currency)],
       ['Net profit',amount(result.net,currency)],['Profit per unit',amount(result.unit,currency)],['Profit margin',percent(result.margin)],['ROI',percent(result.roi)],
       ['Break-even price',amount(result.breakEven,currency)],['Minimum profitable price',amount(result.minimumProfitPrice,currency)],['Target-margin price',amount(result.targetPrice,currency)],['Maximum sourcing cost',amount(result.maxCost,currency)]];
   }

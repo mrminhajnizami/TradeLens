@@ -59,7 +59,8 @@
             }
             @else if(item[0]==='missing'){<select class="control" [ngModel]="filterValues()[item[0]]||''" (ngModelChange)="update(item[0],$event)"><option value="">No restriction</option>@for(field of fields();track field.key){<option [value]="field.key">{{field.label}}</option>}</select>}
             @else if(item[0]==='status' && ['products','research'].includes(collection())){<select class="control" [ngModel]="filterValues()[item[0]]||''" (ngModelChange)="update(item[0],$event)"><option value="">All statuses</option>@for(status of statuses;track status){<option>{{status}}</option>}</select>}
-            @else {<input class="control" [type]="item[0]==='dateFrom'?'date':isNumeric(item[0])?'number':'text'" [ngModel]="filterValues()[item[0]]||''" (ngModelChange)="update(item[0],$event == null ? '' : $event.toString())">}
+            @else if(filterOptions(item[0]);as options){<select class="control" [attr.aria-label]="item[1]" [ngModel]="filterValues()[item[0]]||''" (ngModelChange)="update(item[0],$event)"><option value="">No restriction</option>@for(option of options;track option){<option>{{option}}</option>}</select>}
+            @else {<input class="control" [attr.aria-label]="item[1]" [type]="item[0]==='dateFrom'?'date':isNumeric(item[0])?'number':'text'" [ngModel]="filterValues()[item[0]]||''" (ngModelChange)="update(item[0],$event == null ? '' : $event.toString())">}
           </label>
         }
       </div>

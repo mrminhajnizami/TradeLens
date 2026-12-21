@@ -46,7 +46,7 @@
               } @else if (field.kind==='check') {
                 <input type="checkbox" [formControlName]="field.key" [attr.aria-label]="field.label">
               } @else if (field.kind==='integer' || field.kind==='number') {
-                <input type="number" class="control" [attr.step]="field.kind==='integer'?'1':'any'" [attr.max]="field.max ?? null" [formControlName]="field.key" [attr.aria-label]="field.label">
+                <input type="number" class="control" [attr.step]="field.kind==='integer'?'1':'any'" [attr.min]="field.min ?? null" [attr.max]="field.max ?? null" [formControlName]="field.key" [attr.aria-label]="field.label">
               } @else {
                 <input class="control" [type]="field.kind || 'text'" [formControlName]="field.key" [attr.aria-label]="field.label" [attr.aria-required]="field.key==='name'?true:null">
               }
@@ -79,7 +79,10 @@
         <dt>Margin</dt><dd>{{result.margin===null?'Not evaluated':result.margin.toFixed(1)+'%'}}</dd><dt>ROI</dt><dd>{{result.roi===null?'Not evaluated':result.roi.toFixed(1)+'%'}}</dd>
         <dt>Break-even price</dt><dd>{{amount(result.breakEven,values()['currency'])}}</dd>
           <dt>Minimum profitable price</dt><dd>{{amount(result.minimumProfitPrice,values()['currency'])}}</dd>
-          <dt>Target-margin price</dt><dd>{{amount(result.targetPrice,values()['currency'])}}</dd></dl>
+          <dt>Target-margin price</dt><dd>{{amount(result.targetPrice,values()['currency'])}}</dd>
+          <dt>Estimated damage allowance per sale</dt><dd>{{result.damageAllowance===null?'Not estimated':amount(result.damageAllowance,values()['currency'])}}</dd>
+          <dt>Return allowance per sale</dt><dd>{{result.returnAllowance===null?'Not estimated':amount(result.returnAllowance,values()['currency'])}}</dd></dl>
+          <p class="muted">Return allowance uses the manual amount or the expected return rate multiplied by net loss per return. Enter only damage costs outside that allowance.</p>
       } @else {<p class="muted">Enter a selling price and a supplier cost to calculate an estimate.</p>}
       </section>
     }
@@ -93,7 +96,7 @@
           <dt>Demand trend</dt><dd>{{text(values()['trend'],'Not recorded')}}</dd></dl>
         <h3>{{decision().verdict}}</h3><p>{{decision().action}}</p>
         @if(decision().missing.length){<p class="muted">Still needed · {{decision().missing.join(', ')}}</p>}
-        @if (rating().blocked) {<p class="form-error">Approval blocked by a critical risk or failed compliance.</p>}
+        @if (decision().approvalBlocked) {<p class="form-error">Approval blocked by a serious product risk or failed compliance review.</p>}
         <dl class="metrics-list">@for (item of rating().breakdown;track item.key) {<dt>{{item.label}} <small>(weight {{item.weight}})</small></dt><dd>{{item.points===null?'Missing':item.points.toFixed(1)+' / '+item.weight}}</dd>}</dl>
         <p class="muted">Internal research heuristic. Assessment depends on the evidence you enter.</p>
       </section>

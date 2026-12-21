@@ -1,7 +1,8 @@
 import { orderStates, pakistanTemplate, sheetModules } from './sheet-modules';
 import type { SheetColumn } from './sheet-config';
 import { currencies, markets, platforms, statuses } from './model';
-export interface Field {key:string; label:string; kind?:'number'|'integer'|'date'|'url'|'text'|'long'|'check'; options?:readonly string[]; relation?:string; max?:number;}
+import { productCriteria } from './product-selection';
+export interface Field {key:string; label:string; kind?:'number'|'integer'|'date'|'url'|'text'|'long'|'check'; options?:readonly string[]; relation?:string; max?:number; min?:number;}
 export interface Section {title:string; fields:Field[];}
 export interface Schema {title:string; singular:string; description:string; columns:string[]; sections:Section[];}
 const f = (key:string,label:string,kind:Field['kind']='text',max?:number):Field => ({key,label,kind,max});
@@ -30,9 +31,11 @@ export const financialFields = [
   n('fixedFee','Marketplace fixed fee'), p('paymentRate','Payment fee (%)'), n('paymentFixed','Payment fixed fee'),
   p('adRate','Advertising (%)'), n('adCost','Fixed advertising'), n('packaging','Packaging'), n('tax','Taxes and duties'),
   n('conversion','Currency conversion costs'), n('returns','Return allowance'), n('otherCost','Other cost'),
+  n('damageAllowance','Estimated damage allowance per sale'),p('expectedReturnRate','Expected return rate (%)'),
+  n('returnLossPerUnit','Net loss per return'),
   select('feeBase','Percentage fee base',['Total revenue','Item price']), p('targetMargin','Target margin (%)'),
   n('marketplaceAmount','Marketplace total fee override per unit'),p('internationalRate','International fee (%)'),p('taxRate','Tax rate (%)'),
-  n('platformCost','Platform-related costs per unit'),n('acquisitionCost','Customer acquisition cost override per unit'),
+  n('platformCost','Platform-related costs per unit'),n('acquisitionCost','Meta Ads / acquisition cost override per unit'),
   n('codFee','Cash on delivery charge'),n('rtoCost','Return-to-origin allowance'),
   n('inboundDuty','Customs duty per unit'),n('inboundClearance','Clearance cost per unit'),n('courierCost','Outbound courier charge'),
   n('handlingCost','Handling cost per unit'),i('purchaseQuantity','Purchasing quantity'),
@@ -53,7 +56,8 @@ export const researchSections = [
     p('supplierRating','Supplier reliability (0–100)'),p('supplierFeedback','Supplier feedback (%)'),i('supplierSales','Supplier sales'),
     i('handling','Handling days'),f('availability','Stock availability'),p('priceStability','Price stability (0–100)'),
     f('agreement','Agreement status'),long('returnPolicy','Return policy'),f('sample','Sample verification'),f('quality','Product quality')),
-  section('Financial research', ...financialFields.filter(field => !['price','cost','shipping','marketRate','quantity'].includes(field.key)),
+  section('Product selection criteria',...productCriteria.map(fieldFromColumn)),
+  section('Financial research', ...financialFields.filter(field => !['price','cost','shipping','marketRate','quantity','damageAllowance','expectedReturnRate'].includes(field.key)),
     f('costingReviewed','I reviewed all applicable costs','check')),
   section('Risk and decision',status,risk,compliance,f('supplierValidated','Supplier evidence validated','check'),f('authorization','Supplier authorization'),f('ownership','Inventory ownership'),
     f('authenticity','Product authenticity'),f('ip','Intellectual property risk'),f('restricted','Restricted category risk'),
@@ -140,8 +144,9 @@ export const schemas: Record<string,Schema> = {
 function fieldFromColumn(column:SheetColumn):Field {
   const kinds:Partial<Record<SheetColumn['kind'],Field['kind']>>={currency:'number',percentage:'number',number:'number',notes:'long',checkbox:'check',
     url:'url',date:'date',text:'text'};
-  const kind=kinds[column.kind];
-  return {key:column.key,label:column.label,kind,options:column.options,relation:column.relation,max:column.kind==='percentage'&&!['importedRoi','importedMargin'].includes(column.key)?100:undefined};
+  const kind=column.integer?'integer':kinds[column.kind];
+  return {key:column.key,label:column.label,kind,options:column.options,relation:column.relation,min:column.min,
+    max:column.kind==='percentage'&&!['importedRoi','importedMargin'].includes(column.key)?100:undefined};
 }
 for(const [key,title,singular,description,columns] of [
   ['courier-records','Courier Records','courier record','Capture negotiated rates, delivery outcomes, pickups and payments.',['name','courierName','date','destinationCity','currency']],

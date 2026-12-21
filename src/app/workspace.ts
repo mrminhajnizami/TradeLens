@@ -7,7 +7,8 @@ import { allFields, schemas } from './schema';
 import { validateCourierRecord, validateRemittanceLedger } from './courier';
 import { orderAmount } from './operations';
 import { researchAssessment } from './decision';
-import { inventoryBalance, score } from './finance';
+import { approvalBlocked, defaultTargetMargin, inventoryBalance } from './finance';
+import { productCriteria } from './product-selection';
 import { validatePreset, type FeePreset } from './fee-presets';
 
 interface Database extends DBSchema {
@@ -51,7 +52,7 @@ interface Preferences {
   huntingSheets:HuntingConfig[]; huntingMappings:SheetImportMapping[]; huntingPresets:SheetPreset[]; huntingActive:string; huntingModuleActive:Record<string,string>; huntingTemplates:HuntingConfig[];
 }
 export const defaults: Preferences = {
-  currency:'USD',market:'USA',platform:'eBay',targetMargin:20,priceAlert:10,titleLimit:80,
+  currency:'USD',market:'USA',platform:'eBay',targetMargin:defaultTargetMargin,priceAlert:10,titleLimit:80,
   score:{},scoreVersion:1,scores:{1:{}},columns:{},presets:{},read:[],recent:[],feePresets:[],lastBackup:'',analysis:{},huntingSheets:[],huntingMappings:[],huntingPresets:[],huntingActive:'main',huntingModuleActive:{},huntingTemplates:[],
 };
 
@@ -248,6 +249,7 @@ export class Workspace {
         throw new Error('A record in this sheet is linked elsewhere. Merge instead of replacing it.');
       for(const row of updated){
         this.checkRelationships(row.collection,row.values,linked);
+        this.checkApproval(row.collection,row.values,row.id);
         if(row.values['sheetSnapshot']===true)continue;
         const prior=existing.get(row.id);
         if(row.collection==='returns'&&row.values['resolution']==='Resolved'&&(!prior||
@@ -294,10 +296,19 @@ export class Workspace {
 
   assessResearch(values:Values, productId?:string) {
     const preferences=this.prefs();
-    const associated=values['product']||productId;
-    const linkedRisk=!!associated&&this.entries('risks').some(row=>row.values['status']!=='Archived'&&row.values['product']===associated&&
-      (['High','Critical'].includes(String(row.values['risk']))||row.values['compliance']==='Failed'));
-    return researchAssessment(values,preferences.scores[Number(values['scoreVersion'])]??preferences.score,preferences.targetMargin,linkedRisk);
+    const linked=values['product']||values['originProduct'];
+    return researchAssessment(values,preferences.scores[Number(values['scoreVersion'])]??preferences.score,preferences.targetMargin,
+      this.hasLinkedApprovalBlock(linked||productId,!!linked));
+  }
+  private hasLinkedApprovalBlock(product:Values[string]|undefined, checkCatalog:boolean) {
+    return !!product&&(this.entries('risks').some(row=>row.values['status']!=='Archived'&&row.values['product']===product&&approvalBlocked(row.values))||
+      checkCatalog&&this.entries('products').some(row=>row.id===product&&approvalBlocked(row.values)));
+  }
+  private checkApproval(collection:string,values:Values,id?:string) {
+    const linked=values['product']||values['originProduct'];
+    if((collection==='products'||collection==='research')&&values['status']==='Approved'&&
+      (approvalBlocked(values)||this.hasLinkedApprovalBlock(linked||id,!!linked)))
+      throw new Error('Resolve the serious product risk or failed compliance review before approving.');
   }
 
   save(collection:string,values:Values,previous?:Entry,attachment?:StoredFile,newId?:string) {
@@ -318,12 +329,7 @@ export class Workspace {
       }
       this.validate(collection, clean);
       this.checkRelationships(collection,clean,new Map(this.visible().map(row=>[row.id,row.collection])));
-      if ((collection === 'products' || collection === 'research') && clean['status'] === 'Approved') {
-        const associated = clean['product'] || previous?.id;
-        const blockingRisk = !!associated && this.entries('risks').some(risk => risk.values['product'] === associated &&
-          (risk.values['risk'] === 'Critical' || risk.values['compliance'] === 'Failed'));
-        if (score(clean).blocked || blockingRisk) throw new Error('Resolve critical risks or failed compliance before approving this research.');
-      }
+      this.checkApproval(collection,clean,current?.id);
       if (collection === 'products' || collection === 'research') clean['scoreVersion'] = this.prefs().scoreVersion;
       const snapshot=clean['sheetSnapshot']===true;
       if(collection==='orders'&&!snapshot){
@@ -363,7 +369,8 @@ export class Workspace {
       if (field.kind === 'number' || field.kind === 'integer') {
         const parsed = Number(value);
         const acceptsNegative = collection === 'orders' && field.key === 'actual'||['importedProfit','importedRoi','importedMargin','importedMaxAd'].includes(field.key);
-        if (!Number.isFinite(parsed) || !acceptsNegative && parsed < 0 || field.kind === 'integer' && !Number.isSafeInteger(parsed) || field.max != null && parsed > field.max) throw new Error(field.label + ' is out of range.');
+        if (!Number.isFinite(parsed) || !acceptsNegative && parsed < 0 || field.kind === 'integer' && !Number.isSafeInteger(parsed) ||
+          field.min!=null&&parsed<field.min || field.max != null && parsed > field.max) throw new Error(field.label + ' is out of range.');
         values[field.key] = parsed;
       }
       if (field.kind === 'url' && !(field.key === 'image' && String(value).startsWith('/demo/'))) {
@@ -371,6 +378,13 @@ export class Workspace {
           if (!['http:','https:'].includes(new URL(String(value)).protocol)) throw new Error();
         } catch { throw new Error(field.label + ' must use an HTTP or HTTPS address.'); }
       }
+    }
+    if(collection==='products'||collection==='research')for(const criterion of productCriteria){
+      const value=values[criterion.key];
+      if(!criterion.options||value===undefined||value===null||value==='')continue;
+      const option=criterion.options.find(item=>item.toLowerCase()===String(value).trim().toLowerCase());
+      if(!option)throw new Error('Choose a supported value for '+criterion.label+'.');
+      values[criterion.key]=option;
     }
     if (collection === 'movements') {
       if (!values['item']) throw new Error('Select a stock item.');
@@ -618,6 +632,7 @@ export class Workspace {
       let movementTime = this.nextMovementTime(existing);
       const accepted = rows.filter(row => {
         this.validate(row.collection,row.values);
+        if(spreadsheet)this.checkApproval(row.collection,row.values,row.id);
         const signature = signatureFor(row);
         const existingId = replace ? undefined : signatures.get(signature);
         if (ids.has(row.id)) return false;

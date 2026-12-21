@@ -113,7 +113,7 @@
               <td>{{amount(numeric(values['price']),values['currency'])}}</td><td>{{amount(numeric(values['cost']),values['currency'])}}</td>
               <td>@if (quote) {<span class="pill" [class.positive]="quote.unit>0 && decision?.costingComplete && !decision?.lowMargin" [class.warning]="quote.unit>=0 && (!decision?.costingComplete || decision?.lowMargin)" [class.negative]="quote.unit<0">{{amount(quote.unit,values['currency'])}}</span> @if(!decision?.costingComplete){<small class="muted">Preliminary</small>}} @else {—}</td>
               <td>@if (quote?.margin != null) {<span class="pill" [class.positive]="quote!.margin!>0 && decision?.costingComplete && !decision?.lowMargin" [class.warning]="quote!.margin!>=0 && (!decision?.costingComplete || decision?.lowMargin)" [class.negative]="quote!.margin!<0">{{quote!.margin!.toFixed(1)}}%</span>} @else {—}</td>
-              <td>{{sales(values) ?? '—'}}</td><td>@if (decision; as evidence) {<span class="pill" [class.warning]="evidence.quality.coverage<100">{{qualityLabel(evidence.quality,evidence.complete)}}</span>} @else {—}</td>
+              <td>{{sales(values) ?? '—'}}</td><td>@if (decision; as evidence) {<span class="pill" [class.warning]="!evidence.complete">{{qualityLabel(evidence.quality,evidence.complete)}}</span> <small class="muted">{{evidence.completeness}}% evidence</small>} @else {—}</td>
               <td><span class="pill" [class.positive]="current==='Approved'" [class.info]="current==='Researching'" [class.negative]="current==='Rejected'">
                 @if (current==='Approved') {<lucide-icon name="check" size="13"></lucide-icon>} @else if (current==='Researching') {<lucide-icon name="circle-help" size="13"></lucide-icon>}{{current}}
               </span></td>

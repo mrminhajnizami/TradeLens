@@ -1,11 +1,12 @@
 import { moduleTemplates, pakistanTemplate, sheetModules } from './sheet-modules';
 import { currencies, markets, platforms, statuses, type Entry, type Value, type Values } from './model';
+import { productCostColumns, productCriteria } from './product-selection';
 
 export type SheetKind='text'|'number'|'currency'|'percentage'|'url'|'date'|'dropdown'|'checkbox'|'notes'|'output'|'relation';
 export interface SheetColumn {
   key:string; label:string; kind:SheetKind;
   relation?:string; format?:'currency'|'number'|'percent'|'text';
-  options?:readonly string[]; hidden?:boolean; required?:boolean; pinned?:boolean; width?:number;
+  options?:readonly string[]; hidden?:boolean; required?:boolean; pinned?:boolean; width?:number; min?:number; integer?:boolean;
   formula?:{left:string; operator:'+'|'-'|'*'|'/'; right:string};
 }
 export interface HuntingConfig {
@@ -71,19 +72,48 @@ export const sheetTemplates:SheetTemplate[]=[
 export function sheetTemplate(id:string) {
   return sheetTemplates.find(template=>template.id===id)??sheetTemplates[0];
 }
+const productAssessmentColumns:SheetColumn[]=[
+  {key:'productScore',label:'Product score (0–100)',kind:'output',format:'number'},
+  {key:'completeness',label:'Research completeness (%)',kind:'output',format:'percent'},
+  {key:'estimatedReturnAllowance',label:'Calculated return allowance per sale',kind:'output',format:'currency',hidden:true},
+];
+const productEvidenceColumns:SheetColumn[]=[
+  {key:'activeListings',label:'Active listings',kind:'number',integer:true,hidden:true},
+  {key:'supplierRating',label:'Supplier reliability (0–100)',kind:'percentage',hidden:true},
+  {key:'supplierValidated',label:'Supplier evidence validated',kind:'checkbox',hidden:true},
+  {key:'compliance',label:'Compliance review',kind:'dropdown',options:['Unknown','Passed','Failed'],hidden:true},
+  {key:'risk',label:'Risk level',kind:'dropdown',options:['Unknown','Low','Medium','High','Critical'],hidden:true},
+  {key:'source',label:'Demand evidence link',kind:'url',hidden:true},
+  {key:'evidenceType',label:'Evidence type',kind:'dropdown',options:['Verified','Estimated','Mixed'],hidden:true},
+];
+export function withProductHuntingColumns(columns:SheetColumn[]) {
+  const merged=[...columns];
+  for(const column of [...productCriteria,...productAssessmentColumns,...productCostColumns,...productEvidenceColumns]){
+    if(merged.some(current=>current.key===column.key))continue;
+    let label=column.label, suffix=2;
+    const normalized=(text:string)=>text.toLowerCase().replace(/[^\p{L}\p{N}]/gu,'');
+    while(merged.some(current=>normalized(current.label)===normalized(label)))label=column.label+' ('+suffix+++')';
+    merged.push({...column,label});
+  }
+  return merged;
+}
 export function templateColumns(id:string):SheetColumn[] {
   const template=sheetTemplate(id);
-  if(template.columns)return template.columns.map(column=>({...column}));
+  if(template.columns){
+    const columns=template.columns.map(column=>({...column}));
+    return template.collection==='products'?withProductHuntingColumns(columns):columns;
+  }
   const visible=template.visible??[];
   const available=template.collection==='suppliers'?supplierColumns:template.collection==='competitors'?competitorColumns:productColumns;
   const ordered=[...visible,...available.map(column=>column.key).filter(key=>!visible.includes(key))];
-  return ordered.map(key=>{
+  const columns=ordered.map(key=>{
     const column=available.find(item=>item.key===key)!;
     const label=key==='url'&&template.collection==='products'&&id!=='ebay'
       ? id==='shopify'?'Shopify product link':id==='amazon'?'Amazon product link':'Marketplace link'
       : column.label;
     return {...column,label,hidden:!visible.includes(key)};
   });
+  return template.collection==='products'?withProductHuntingColumns(columns):columns;
 }
 export function makeSheet(templateId:string,id:string,name:string):HuntingConfig {
   const template=sheetTemplate(templateId);
@@ -131,6 +161,7 @@ export function parseSheetValue(column:SheetColumn,raw:Value):Value {
     else digits=digits.replaceAll(',','');
     const numeric=typeof raw==='number'?raw:digits?Number(digits):NaN;
     if(!Number.isFinite(numeric)||(numeric<0&&!column.key.startsWith('custom_')&&!['importedProfit','importedRoi','importedMargin','importedMaxAd'].includes(column.key))||
+      column.min!==undefined&&numeric<column.min||column.integer&&!Number.isSafeInteger(numeric)||
       column.kind==='percentage'&&!['importedRoi','importedMargin'].includes(column.key)&&(numeric<0||numeric>100))throw new Error('Enter a valid number for '+column.label+'.');
     return numeric;
   }

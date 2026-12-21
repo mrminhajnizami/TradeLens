@@ -9,7 +9,8 @@ import { Workspace } from './workspace';
 import { Plot, type Series } from './chart';
 import { amount, createEntry, dateOnly, enumValue, number, statuses, type Entry, type Value } from './model';
 import { allFields, schemas } from './schema';
-import { profit, score } from './finance';
+import { profit } from './finance';
+import { productCriteria } from './product-selection';
 import { priceSeries } from './price-history';
 import { importSamples } from './import-samples';
 import { download, excel, mappedValues, parseTable, pdf, recordsTable, toCsv, type FileTable } from './files';
@@ -27,7 +28,15 @@ const numericFilters:Record<string,[string,'min'|'max']> = {
   minCost:['cost','min'],maxCost:['cost','max'],minProfit:['unit','min'],maxProfit:['unit','max'],minRoi:['roi','min'],
   minScore:['score','min'],maxListings:['activeListings','max'],maxSellers:['sellers','max'],minFeedback:['feedback','min'],minWatchers:['watchers','min'],
   minSupplierRating:['supplierRating','min'],maxMoq:['moq','max'],minPriceStability:['priceStability','min'],
+  minCompleteness:['completeness','min'],
 };
+const selectionFilters=productCriteria.map(column=>{
+  if(column.options)return [column.key,column.label] as const;
+  const key='max_'+column.key;
+  numericFilters[key]=[column.key,'max'];
+  return [key,'Maximum '+column.label.toLowerCase()] as const;
+});
+const selectionOptions=new Map(productCriteria.flatMap(column=>column.options?[[column.key,column.options] as const]:[]));
 @Component({selector:'tl-records',imports:[NgTemplateOutlet,FormsModule,RouterLink,LucideAngularModule,Plot,UrlInput],templateUrl:'./records.html'})
 export class Records {
   readonly collection = input.required<string>();
@@ -51,7 +60,8 @@ export class Records {
   readonly importErrors = signal<string[]>([]);
   readonly columns = computed(()=>this.store.prefs().columns[this.collection()] ?? this.schema().columns);
   readonly presets = computed(()=>Object.keys(this.store.prefs().presets).filter(key=>key.startsWith(this.collection()+':')));
-  readonly availableFilters = computed(()=>['products','research'].includes(this.collection()) ? filters.filter(([key])=>key!=='huntingSheetId'||this.collection()==='products') :
+  readonly availableFilters = computed(()=>['products','research'].includes(this.collection()) ?
+    [...filters.filter(([key])=>key!=='huntingSheetId'||this.collection()==='products'),...selectionFilters,['minCompleteness','Minimum research completeness (%)'] as const] :
     filters.filter(([key])=>['market','platform','category','status','client','tags'].includes(key) && this.fields().some(field=>field.key===key)));
 
   mainSheetName(){return this.store.prefs().huntingSheets.find(sheet=>sheet.id==='main')?.name??'eBay Product Hunting';}
@@ -174,6 +184,7 @@ export class Records {
     }
     if(key==='huntingSheetId') return (row.values[key]??'main')===value;
     if(key==='product' || key==='supplier') return row.values[key]===value;
+    if(selectionOptions.has(key))return row.values[key]===value;
     if(key==='missing') return row.values[value]==null || row.values[value]==='';
     if(key==='dateFrom') return enumValue(row.values['date'],row.created.slice(0,10))>=value;
     return enumValue(this.raw(row,key),key==='status'?'Draft':'').toLowerCase().includes(value.toLowerCase()) ||
@@ -186,6 +197,7 @@ export class Records {
       const result=this.store.assessResearch(row.values,row.id).quality;
       return result.coverage>=100?result.value:null;
     }
+    if(key==='completeness')return this.store.assessResearch(row.values,row.id).completeness;
     if (key==='unit'||key==='margin'||key==='roi') return profit(row.values)?.[key];
     return row.values[key];
   }
@@ -202,6 +214,7 @@ export class Records {
   label(key:string) {return this.fields().find(field=>field.key===key)?.label ?? key[0].toUpperCase()+key.slice(1);}
   filterLabel(key:string) {return filters.find(([name])=>name===key)?.[1] ?? key;}
   isNumeric(key:string) {return key in numericFilters;}
+  filterOptions(key:string) {return selectionOptions.get(key);}
   update(key:string,value:string) {this.filterValues.update(filters=>({...filters,[key]:value}));this.page.set(0);}
   reset() {this.query.set('');this.filterValues.set({});this.page.set(0);this.sort.set({key:'updated',asc:false});}
   step(direction:number) {this.page.update(page=>page+direction);}

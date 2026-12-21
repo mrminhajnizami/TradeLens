@@ -41,11 +41,13 @@
   </section>
   <section class="surface subpanel">
     <h2><lucide-icon name="chart-no-axes-column-increasing" size="20"></lucide-icon> Scoring configuration</h2>
-    <p class="muted">Weights must total 100. Configuration changes are versioned.</p>
+    <p class="muted">Weights must total 100. Missing evidence earns no points and leaves the score provisional. Shipping uses the higher of actual and volumetric weight.</p>
     <div class="form-grid">
       @for(item of factors;track item.key){
         <label class="field"><span>{{item.label}} weight</span><input class="control" type="number" min="0" max="100" [ngModel]="scoreValue(item.key,item.weight)" (ngModelChange)="changeScore(item.key,$event)"></label>
-        <label class="field"><span>{{item.label}} target</span><input class="control" type="number" min="0.01" step="any" [ngModel]="scoreValue(item.key+'Target',item.target)" (ngModelChange)="changeScore(item.key+'Target',$event)"></label>
+        @if(item.target!==undefined){
+          <label class="field"><span>{{item.targetLabel}}</span><input class="control" type="number" min="0.01" step="any" [ngModel]="scoreValue(item.key+'Target',item.key==='profit'?store.prefs().targetMargin:item.target)" (ngModelChange)="changeScore(item.key+'Target',$event)"></label>
+        }
       }
     </div>
     <button class="button primary" [disabled]="busy()" (click)="saveScore()">Save scoring configuration</button>

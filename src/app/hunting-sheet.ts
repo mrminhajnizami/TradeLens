@@ -7,7 +7,7 @@ import { competitorAssessment, costsReviewed, storeAgeMonths } from './decision'
 import { profit } from './finance';
 import { download, toCsv } from './files';
 import { classifyFee, columnValue, emptyCell, exportHuntingFile, normalizeHeader, readHuntingWorkbook, suggestColumn, workbookProductName, worksheetMarket, type IncomingTab } from './hunting-workbook';
-import { currencyIn, customKinds, defaultHuntingSheet, examplePreset, makeSheet, membershipKey, parseSheetValue, sheetMembership as membership, sheetTemplate, sheetTemplates, templateColumns,
+import { currencyIn, customKinds, defaultHuntingSheet, examplePreset, makeSheet, membershipKey, parseSheetValue, sheetMembership as membership, sheetTemplate, sheetTemplates, templateColumns, withProductHuntingColumns,
   type HuntingConfig, type SheetColumn, type SheetKind, type SheetPreset } from './sheet-config';
 import { UrlInput } from './url-input';
 import { Workspace } from './workspace';
@@ -192,8 +192,9 @@ export class HuntingSheet {
   readonly collection=computed(()=>sheetTemplate(this.sheet().template).collection);
   readonly allColumns=computed(()=>{
     const sheet=this.sheet();
-    const columns=sheet.template==='pakistan'?[...sheet.columns,...templateColumns(sheet.template).filter(column=>!sheet.columns.some(existing=>existing.key===column.key||
+    const layout=sheet.template==='pakistan'?[...sheet.columns,...templateColumns(sheet.template).filter(column=>!sheet.columns.some(existing=>existing.key===column.key||
       existing.label.toLowerCase()===column.label.toLowerCase()))]:sheet.columns;
+    const columns=this.collection()==='products'?withProductHuntingColumns(layout):layout;
     return [...columns,...this.retainedImportColumns(),...templateColumns(this.sheet().template).filter(column=>
       ['targetMargin','targetPrice','minimumProfitPrice','costingReviewed','sales','last30','soldListings'].includes(column.key)&&!columns.some(current=>current.key===column.key)
     ).map(column=>({...column,hidden:true}))];
@@ -204,6 +205,7 @@ export class HuntingSheet {
   ]);
   readonly defaultColumn=computed(()=>this.editableColumns().find(column=>column.key===this.defaultKey()));
   readonly editableColumns=computed(()=>fieldsForImport(this.allColumns()));
+  readonly filterColumns=computed(()=>this.allColumns().filter(column=>column.kind!=='output'||['productScore','completeness'].includes(column.key)));
   readonly scope=computed(()=>JSON.stringify([this.store.mode(),this.store.demo(),this.store.identity(),this.sheet().id]));
   readonly draftItems=signal<SheetDraft[]>([]);
   readonly changes=computed(()=>this.draftItems().filter(row=>row.scope===this.scope()));
@@ -219,8 +221,8 @@ export class HuntingSheet {
     const query=this.query().trim().toLowerCase(), {filter,filters,sort}=this.sheet(), columns=this.allColumns();
     const includes=(value:unknown,needle:string)=>String(value??'').toLowerCase().includes(needle.toLowerCase());
     const entries=this.source().filter(row=>
-      (!query||columns.some(column=>includes(row.values[column.key],query)))&&(!filter?.value||includes(row.values[filter.key],filter.value))&&(filters??[]).every(rule=>{
-        const value=row.values[rule.key];
+      (!query||columns.some(column=>includes(row.values[column.key],query)))&&(!filter?.value||includes(this.filterField(row,filter.key),filter.value))&&(filters??[]).every(rule=>{
+        const value=this.filterField(row,rule.key);
         if(rule.operator==='empty')return !hasValue(value);
         if(rule.operator==='equals')return String(value??'').toLowerCase()===rule.value.toLowerCase();
         if(rule.operator==='contains')return includes(value,rule.value);
@@ -232,11 +234,18 @@ export class HuntingSheet {
       return first===null&&second===null?b.created.localeCompare(a.created):(first??-1)-(second??-1);
     });
     return entries.sort((a,b)=>{
-      const left=a.values[sort.key], right=b.values[sort.key];
+      const left=this.filterField(a,sort.key), right=this.filterField(b,sort.key);
       const order=typeof left==='number'&&typeof right==='number'?left-right:String(left??'').localeCompare(String(right??''),undefined,{numeric:true});
       return sort.descending?-order:order;
     });
   });
+  private filterField(row:Entry,key:string):Value|undefined {
+    if(key==='productScore'||key==='completeness'){
+      const assessment=this.store.assessResearch(row.values,row.id);
+      return key==='productScore'?assessment.quality.value:assessment.completeness;
+    }
+    return row.values[key];
+  }
   readonly exportCount=computed(()=>this.filtered().length);
   readonly pages=computed(()=>Math.max(1,Math.ceil((this.activeImport()?this.importPreview().grid.length:this.filtered().length)/25)));
   readonly currentPage=computed(()=>Math.min(this.page(),this.pages()));
@@ -398,6 +407,8 @@ export class HuntingSheet {
           values['name']='Unidentified item · '+tab.name+' · row '+line;
           values['status']='Draft';
         }
+        if(this.collection()==='products'&&values['status']==='Approved'&&this.store.assessResearch(values).approvalBlocked)
+          throw new Error('Resolve the serious product risk or failed compliance review before approving.');
         if(!partial)this.validate(values,columns);
         if(this.collection()==='returns'&&values['resolution']==='Resolved')
           throw new Error('Import this return as Pending, then resolve it after reviewing the linked order.');
@@ -993,7 +1004,7 @@ export class HuntingSheet {
   private unmatchedColumns(tab:IncomingTab,header:number,mapping:string[]){
     const extras:SheetColumn[]=[];
     const used=new Set(this.allColumns().map(column=>normalizeHeader(column.label)));
-    const computedHeaders=new Set(this.sheet().columns.filter(column=>column.kind==='output').map(column=>normalizeHeader(column.label)));
+    const computedHeaders=new Set(this.allColumns().filter(column=>column.kind==='output').map(column=>normalizeHeader(column.label)));
     for(const [index,cell] of (tab.rows[header]??[]).entries()){
       const label=enumValue(cell.value).trim();
       if(!label||mapping[index]||computedHeaders.has(normalizeHeader(label)))continue;
@@ -1155,7 +1166,7 @@ export class HuntingSheet {
   }
   sheetProfit(values:Values){
     const modeled=['pakistan','domestic-costing','international-costing','dropship-costing'].includes(this.sheet().template);
-    return profit({...values,quantity:1,...(modeled?{investmentBasis:'Total cost',feeBase:'Total revenue'}:{})});
+    return profit({...values,quantity:1,...(modeled?{investmentBasis:'Total cost',feeBase:'Total revenue'}:{})},this.store.prefs().targetMargin);
   }
   domainMetrics(values:Values,id?:string):Values{
     const collection=this.collection();
@@ -1183,7 +1194,8 @@ export class HuntingSheet {
       const result=this.sheetProfit(values),assessment=this.store.assessResearch(values,id);
       const quantity=number(values['purchaseQuantity']);
       const invested=result&&quantity!==null?result.landedPerUnit*quantity:null;
-      return {inventoryCapital:invested,landedBatch:invested,completeness:assessment.completeness,
+      return {inventoryCapital:invested,landedBatch:invested,completeness:assessment.completeness,productScore:assessment.quality.value,
+        estimatedReturnAllowance:result?.returnAllowance??null,
         verdict:assessment.verdict,financialStatus:!result?'Enter price and cost':result.unit<=0?'Estimated loss or break-even':
           result.margin===null||result.margin<(number(values['targetMargin'])??this.store.prefs().targetMargin)?'Below target margin':
           costsReviewed(values,result)?'Meets target margin':'Meets target · preliminary'};
@@ -1196,6 +1208,8 @@ export class HuntingSheet {
       advertisingTotal:'Fee base × advertising rate + fixed advertising, or the acquisition cost override.',
       landed:'Source price plus supplier shipping and taxes.',
       totalCost:'All estimated fixed and percentage costs per unit.',
+      estimatedReturnAllowance:'Manual allowance, or expected return rate × net loss per return. Enter damage allowance separately for losses not included in returns.',
+      productScore:'Points earned from documented criteria. Research completeness shows how much evidence is available.',
       unit:'Revenue per unit minus all estimated expenses per unit.',
       margin:'Profit divided by revenue, expressed as a percentage.',
       roi:'Profit divided by the selected invested cost, expressed as a percentage.',

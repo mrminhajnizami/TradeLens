@@ -15,7 +15,9 @@
     @for (item of kpis(); track item.label) {
       <article class="surface kpi-card">
         <span class="kpi-icon" [class.green]="item.style==='green'"><lucide-icon [name]="item.icon" size="24"></lucide-icon></span>
-        <div class="kpi-main"><h2>{{item.label}}</h2><strong>{{store.ready()?item.value:'—'}}</strong></div>
+        <div class="kpi-main"><h2>{{item.label}}</h2><strong>{{store.ready()?item.value:'—'}}</strong>
+          @if(store.ready()&&item.preliminary){<small class="muted" title="Average of available product margin estimates in the current date range, sheet and Recent Products filters. Missing costs can change the result.">Preliminary</small>}
+        </div>
         @if (item.delta !== null) {<div class="kpi-delta"><span class="pill" [class.positive]="item.delta>=0" [class.negative]="item.delta<0">{{item.delta>=0?'↑ +':'↓ '}}{{item.delta.toFixed(item.unit === '%' ? 0 : 1)}}{{item.unit}}</span><small>vs. previous period</small></div>}
       </article>
     }

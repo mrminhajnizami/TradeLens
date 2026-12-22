@@ -129,7 +129,7 @@ export class Dashboard {
     const currentSuppliers = this.suppliers(), previousSuppliers = this.store.entries('suppliers').filter(row=>this.inPeriod(row,true));
     const approved = (rows:Entry[])=>rows.filter(row=>this.statusFor(row)==='Approved').length;
     const margin = (rows:Entry[])=>{
-      const margins = rows.map(row=>{const assessment=this.decisions().get(row.id);return assessment?.costingComplete?assessment.market.base?.margin:null;}).filter((value):value is number=>value!=null);
+      const margins = rows.filter(row=>this.matchesRecentFilters(row)).map(row=>this.net(row)?.margin).filter((value):value is number=>value!=null);
       return margins.length ? margins.reduce((sum,value)=>sum+value,0)/margins.length : null;
     };
     const change = (value:number, base:number) => base > 0 ? (value-base)/base*100 : null;
@@ -137,7 +137,7 @@ export class Dashboard {
     return [
       {label:'Products Hunted',icon:'box',style:'teal',value:String(current.length),delta:change(current.length,previous.length),unit:'%'},
       {label:'Approved Products',icon:'circle-check',style:'green',value:String(approved(current)),delta:change(approved(current),approved(previous)),unit:'%'},
-      {label:'Estimated Average Margin',icon:'arrow-up-right',style:'teal',value:currentMargin==null?'—':currentMargin.toFixed(1)+'%',delta:currentMargin!=null&&previousMargin!=null ? currentMargin-previousMargin:null,unit:' pp'},
+      {label:'Estimated Average Margin',icon:'arrow-up-right',style:'teal',value:currentMargin==null?'—':currentMargin.toFixed(1)+'%',preliminary:currentMargin!==null,delta:currentMargin!=null&&previousMargin!=null ? currentMargin-previousMargin:null,unit:' pp'},
       {label:this.sheet()?'Workspace Suppliers':'Registered Suppliers',icon:'users',style:'teal',value:String(currentSuppliers.length),delta:change(currentSuppliers.length,previousSuppliers.length),unit:'%'},
     ];
   });
@@ -191,12 +191,14 @@ export class Dashboard {
     return {labels:['Net revenue','Net profit','Cash received'],series:[{label:entry.currency,data:[entry.finance.netRevenue,entry.finance.netProfit,entry.finance.cashIn],color:'#009d8e'}],
       summary:entry.currency+' net revenue '+entry.finance.netRevenue+', net profit '+entry.finance.netProfit+', cash received '+entry.finance.cashIn};
   });
+  private matchesRecentFilters(row:Entry) {
+    const search=this.search().trim().toLowerCase();
+    return (!this.market()||row.values['market']===this.market())&&
+      (!this.status()||this.status()===this.statusFor(row))&&(!search||this.label(row).toLowerCase().includes(search));
+  }
   readonly filtered = computed(() => {
-    const search = this.search().trim().toLowerCase();
     const {key,asc} = this.sort();
-    return this.recent().filter(row => (!this.market() || row.values['market'] === this.market()) &&
-      (!this.status() || this.status() === this.statusFor(row)) && (!search || this.label(row).toLowerCase().includes(search)))
-      .slice().sort((a,b) => {
+    return this.recent().filter(row=>this.matchesRecentFilters(row)).sort((a,b) => {
         const left = this.sortValue(a,key);
         const right = this.sortValue(b,key);
         if (left == null) return right == null ? 0 : 1;

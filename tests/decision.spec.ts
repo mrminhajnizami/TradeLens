@@ -25,6 +25,27 @@ const detailed={...product,...approvedEvidence,shipping:0,costingReviewed:true,s
   videoAdPotential:'High',productComplexity:'Low',variationCount:2,seasonalDependency:'Low',productComplianceRisk:'Low',
   supplierValidated:true,risk:'Low',compliance:'Passed',priceStability:90,source:'https://example.com/evidence',date:'2026-06-01',evidenceType:'Verified'};
 
+test('dashboard averages preliminary margins from the saved inputs and follows product filters',async({page})=>{
+  await seed(page,[
+    {collection:'products',id:'pk-jars',values:{name:'Dry-food jars',market:'Pakistan',currency:'PKR',price:2277,cost:768,otherCost:1221.08}},
+    {collection:'products',id:'pk-hotpot',values:{name:'Roti hotpot',market:'Pakistan',currency:'PKR',price:3299,cost:2000,otherCost:1328.21}},
+    {collection:'products',id:'us-rack',values:{name:'Sink sponge rack',market:'USA',currency:'USD',price:5.95,cost:1.09,otherCost:1.51}},
+    {collection:'products',id:'pk-missing-cost',values:{name:'Item with unknown source cost',market:'Pakistan',currency:'PKR',price:100}},
+  ]);
+  await page.reload();
+  const average=page.locator('.kpi-card').filter({hasText:'Estimated Average Margin'});
+  const market=page.getByLabel('Filter by market',{exact:true});
+  await market.selectOption('Pakistan');
+  await expect(average.locator('strong')).toHaveText('5.9%');
+  await expect(average.getByText('Preliminary',{exact:true})).toBeVisible();
+  await market.selectOption('USA');
+  await expect(average.locator('strong')).toHaveText('56.3%');
+  await page.getByRole('searchbox',{name:'Search recent products'}).fill('No matching product');
+  await expect(average.locator('strong')).toHaveText('—');
+  await expect(average.getByText('Preliminary',{exact:true})).toHaveCount(0);
+  await expect(page.locator('.kpi-card').filter({hasText:'Approved Products'}).locator('strong')).toHaveText('0');
+});
+
 test('dashboard counts drafts as hunted, scales activity, and distinguishes zero from unknown',async({page})=>{
   await page.addInitScript(()=>{
     const fillText=CanvasRenderingContext2D.prototype.fillText;

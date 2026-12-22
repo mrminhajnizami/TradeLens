@@ -5,7 +5,7 @@ test('filters dashboard totals and products by sheet, and safely removes a sheet
   const book=utils.book_new();
   const columns=['PRODUCT NAME','SOURCE PRICE','SALE PRICE'];
   for(const [name,count] of [['eBay USA One',20],['eBay USA Two',3]] as const){
-    utils.book_append_sheet(book,utils.aoa_to_sheet([columns,...Array.from({length:count},(_,index)=>[name+' product '+(index+1),4,13])]),name);
+    utils.book_append_sheet(book,utils.aoa_to_sheet([columns,...Array.from({length:count},(_,index)=>[name+' product '+(index+1),count===20?4:6,13])]),name);
   }
   await page.goto('/hunting-sheet');
   await page.getByLabel('Import Excel',{exact:true}).setInputFiles({
@@ -20,15 +20,18 @@ test('filters dashboard totals and products by sheet, and safely removes a sheet
   await page.getByRole('link',{name:'Dashboard',exact:true}).click();
   const filter=page.getByRole('combobox',{name:'Hunting sheet',exact:true});
   const hunted=page.locator('.kpi-card').filter({has:page.getByRole('heading',{name:'Products Hunted',exact:true})}).locator('strong');
+  const average=page.locator('.kpi-card').filter({hasText:'Estimated Average Margin'}).locator('strong');
   const recent=page.getByRole('table').filter({has:page.getByRole('columnheader',{name:'Selling Price'})});
   await expect(hunted).toHaveText('23');
   await filter.selectOption({label:'eBay USA One'});
   await expect(hunted).toHaveText('20');
+  await expect(average).toHaveText('69.2%');
   await expect(recent.getByRole('link',{name:/eBay USA One product/})).toHaveCount(5);
   await expect(recent.getByRole('link',{name:/eBay USA Two product/})).toHaveCount(0);
   await page.getByRole('button',{name:'Next page'}).click();
   await filter.selectOption({label:'eBay USA Two'});
   await expect(hunted).toHaveText('3');
+  await expect(average).toHaveText('53.8%');
   await expect(recent.getByRole('link',{name:/eBay USA Two product/})).toHaveCount(3);
   await expect(recent.getByRole('link',{name:/eBay USA One product/})).toHaveCount(0);
   await filter.selectOption({label:'All sheets'});

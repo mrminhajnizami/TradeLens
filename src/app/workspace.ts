@@ -208,6 +208,8 @@ export class Workspace {
     }
   }
   entries(collection:string) { return this.visible().filter(row => row.collection === collection && row.values['sheetSnapshot']!==true && !(collection==='products'&&row.values['originProduct'])); }
+  readonly productsInSheets=computed(()=>this.entries('products').filter(row=>
+    hasSavedSheet('products',sheetMembership(row),this.prefs().huntingSheets)));
   sheetEntries(collection:string){return this.visible().filter(row=>row.collection===collection);}
 
   notify(message:unknown,error=false) {

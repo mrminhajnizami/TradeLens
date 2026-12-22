@@ -52,6 +52,9 @@ test('filters dashboard totals and products by sheet, and safely removes a sheet
   await expect(hunted).toHaveText('20');
   await page.getByRole('link',{name:'Product Database',exact:true}).click();
   await page.getByRole('searchbox',{name:'Search records',exact:true}).fill('eBay USA Two');
+  await expect(page.getByRole('link',{name:'eBay USA Two product 1',exact:true})).toHaveCount(0);
+  await page.getByRole('button',{name:'Filters',exact:true}).click();
+  await page.getByLabel('Hunting sheet',{exact:true}).selectOption({label:'Kept without a sheet'});
   await expect(page.getByRole('link',{name:'eBay USA Two product 1',exact:true})).toBeVisible();
 });
 
@@ -123,7 +126,10 @@ test('isolates sheet records, inherits research rates and keeps records on sheet
   await button('Delete sheet only and keep records').click();
   await expect(sheet.locator('option:checked')).toHaveText('eBay Product Hunting');
   await page.goto('/products');
-  await expect(page.getByText('Australian estimate',{exact:true})).toHaveCount(2);
+  await expect(page.getByText('Australian estimate',{exact:true})).toHaveCount(1);
+  await button('Filters').click();
+  await page.getByLabel('Hunting sheet',{exact:true}).selectOption({label:'Kept without a sheet'});
+  await expect(page.getByText('Australian estimate',{exact:true})).toHaveCount(1);
 });
 
 test('imports selected workbook tabs into separate sheets and supports searchable guide topics',async({page})=>{

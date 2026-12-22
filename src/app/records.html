@@ -52,9 +52,10 @@
         @for (item of availableFilters();track item[0]) {
           <label class="field"><span>{{item[1]}}</span>
             @if(item[0]==='huntingSheetId'){
-              <select class="control" [ngModel]="filterValues()[item[0]]||''" (ngModelChange)="update(item[0],$event)">
-                <option value="">All sheets</option><option value="main">{{mainSheetName()}}</option>
-                @for(sheet of store.prefs().huntingSheets;track sheet.id){@if(sheet.id!=='main'){<option [value]="sheet.id">{{sheet.name}}</option>}}
+              <select class="control" [attr.aria-label]="item[1]" [ngModel]="filterValues()[item[0]]||''" (ngModelChange)="update(item[0],$event)">
+                <option value="">All sheets</option>
+                @for(sheet of productSheets();track sheet.id){<option [value]="sheet.id">{{sheet.name}}</option>}
+                <option [value]="retainedSheetId">Kept without a sheet</option>
               </select>
             }
             @else if(item[0]==='missing'){<select class="control" [ngModel]="filterValues()[item[0]]||''" (ngModelChange)="update(item[0],$event)"><option value="">No restriction</option>@for(field of fields();track field.key){<option [value]="field.key">{{field.label}}</option>}</select>}

@@ -712,7 +712,7 @@ export class HuntingSheet {
   async deleteSheet(preserve:boolean) {
     if(!this.canDeleteSheet())return;
     const sheet=this.sheet(), records=this.deletionRecords(), baseId=this.baseSheet().id;
-    const location=this.collection()==='products'?'the Product Database':'All records';
+    const location=this.collection()==='products'?'Product Database → Filters → Hunting sheet → Kept without a sheet':'All records';
     if(!preserve&&records.length&&(!this.canRemoveRecords()||
       !confirm('Permanently delete “'+sheet.name+'” and its '+records.length+' records? Export a backup first if you may need them.')))return;
     if((preserve||!records.length)&&!confirm('Delete “'+sheet.name+'”? Its records will be kept in '+location+'.'))return;

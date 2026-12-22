@@ -10,6 +10,7 @@ import { Plot, type Series } from './chart';
 import { amount, createEntry, dateOnly, enumValue, number, statuses, type Entry, type Value } from './model';
 import { allFields, schemas } from './schema';
 import { profit } from './finance';
+import { defaultHuntingSheet, retainedSheetId, sheetMembership, sheetTemplate } from './sheet-config';
 import { productCriteria } from './product-selection';
 import { priceSeries } from './price-history';
 import { importSamples } from './import-samples';
@@ -64,10 +65,20 @@ export class Records {
     [...filters.filter(([key])=>key!=='huntingSheetId'||this.collection()==='products'),...selectionFilters,['minCompleteness','Minimum research completeness (%)'] as const] :
     filters.filter(([key])=>['market','platform','category','status','client','tags'].includes(key) && this.fields().some(field=>field.key===key)));
 
-  mainSheetName(){return this.store.prefs().huntingSheets.find(sheet=>sheet.id==='main')?.name??'eBay Product Hunting';}
+  readonly productSheets=computed(()=>{
+    const sheets=this.store.prefs().huntingSheets;
+    const main=sheets.find(sheet=>sheet.id===defaultHuntingSheet.id)??defaultHuntingSheet;
+    return [main,...sheets.filter(sheet=>sheet.id!==main.id&&sheetTemplate(sheet.template).collection==='products')];
+  });
+  readonly retainedSheetId=retainedSheetId;
   isUrlField(key:string){return this.fields().some(field=>field.key===key&&field.kind==='url');}
   readonly fields = computed(()=>[...new Map(allFields(this.collection()).map(field=>[field.key,field])).values()]);
-  readonly source = computed(()=>this.store.entries(this.collection()));
+  readonly source = computed(()=>{
+    if(this.collection()!=='products')return this.store.entries(this.collection());
+    if(this.filterValues()['huntingSheetId']===retainedSheetId)
+      return this.store.entries('products').filter(row=>sheetMembership(row)===retainedSheetId);
+    return this.store.productsInSheets();
+  });
   readonly filtered = computed(()=>{
     const {key,asc} = this.sort();
     const query = this.query().trim().toLowerCase();
@@ -175,6 +186,17 @@ export class Records {
       this.reset();
       this.selection.set([]);this.table.set(null);this.advanced.set(false);this.importErrors.set([]);
     });
+    effect(()=>{
+      if(this.collection()!=='products')return;
+      const selectedSheet=this.filterValues()['huntingSheetId'];
+      if(this.store.ready()&&selectedSheet&&selectedSheet!==retainedSheetId&&
+        !this.productSheets().some(sheet=>sheet.id===selectedSheet))this.update('huntingSheetId','');
+      const available=new Set(this.source().map(row=>row.id));
+      const selected=this.selection();
+      const remaining=selected.filter(id=>available.has(id));
+      if(remaining.length!==selected.length)this.selection.set(remaining);
+      if(this.page()>=this.pages())this.page.set(this.pages()-1);
+    });
   }
   private matches(row:Entry,key:string,value:string) {
     if (key in numericFilters) {
@@ -182,7 +204,7 @@ export class Records {
       const actual=number(this.raw(row,field));
       return actual!=null && (range==='min'?actual>=Number(value):actual<=Number(value));
     }
-    if(key==='huntingSheetId') return (row.values[key]??'main')===value;
+    if(key==='huntingSheetId') return sheetMembership(row)===value;
     if(key==='product' || key==='supplier') return row.values[key]===value;
     if(selectionOptions.has(key))return row.values[key]===value;
     if(key==='missing') return row.values[value]==null || row.values[value]==='';

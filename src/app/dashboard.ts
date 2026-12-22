@@ -8,7 +8,7 @@ import { amount, dateOnly, enumValue, flags, markets, number, statuses, type Ent
 import { financialPeriod, stockMetrics } from './operations';
 import { profit } from './finance';
 import { monthlySales, qualityLabel } from './decision';
-import { defaultHuntingSheet, hasSavedSheet, sheetMembership, sheetTemplate } from './sheet-config';
+import { defaultHuntingSheet, sheetMembership, sheetTemplate } from './sheet-config';
 
 const statusColors:Record<string,string> = {Approved:'#55c96a',Researching:'#a0e5da',Rejected:'#8097c0','On hold':'#d0dbea',Draft:'#b6c2cf',Shortlisted:'#4fa8c0',Listed:'#209d88','Needs more information':'#e8b765'};
 const marketColors = ['#36b7b0','#62cdc6','#008b80','#b9e9e6','#65a5b7','#95d4c5'];
@@ -43,8 +43,8 @@ export class Dashboard {
   });
   private readonly selectedSheet = signal('');
   readonly sheet = computed(()=>this.sheetOptions().find(sheet=>sheet.id===this.selectedSheet())?.id??'');
-  readonly products = computed(()=>this.store.entries('products').filter(row =>
-    row.values['status']!=='Archived'&&hasSavedSheet('products',sheetMembership(row),this.store.prefs().huntingSheets)&&
+  readonly products = computed(()=>this.store.productsInSheets().filter(row =>
+    row.values['status']!=='Archived'&&
     (!this.sheet()||sheetMembership(row)===this.sheet())));
   readonly productMarkets=computed(()=>[...new Set(this.products().map(row=>enumValue(row.values['market'])).filter(Boolean))].sort());
   readonly recent = computed(()=>this.products().filter(row => this.inPeriod(row)));

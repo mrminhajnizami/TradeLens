@@ -78,7 +78,7 @@ test('recoverable sheet and editor drafts survive offline reloads',async({page,c
   await expect(page.getByRole('heading',{name:'Offline form draft',exact:true})).toBeVisible();
 });
 
-test('review and remove orphan records while preserving the 23 live products, across tabs and browser restart',async()=>{
+test('review and remove orphan records while preserving the 9 live products, across tabs and browser restart',async()=>{
   test.setTimeout(70_000);
   const folder=await mkdtemp(join(tmpdir(),'tradelens-deletion-'));
   const open=()=>chromium.launchPersistentContext(folder,{baseURL,executablePath:process.env.TRADELENS_CHROMIUM,args:['--no-sandbox']});
@@ -95,7 +95,7 @@ test('review and remove orphan records while preserving the 23 live products, ac
         const tx=database.transaction(['entries','prefs'],'readwrite');
         tx.objectStore('prefs').put({huntingSheets:sheets},'settings');
         for(const [id,market,label,total] of [
-          ['pk-live','Pakistan','Pakistan fixture',20],['main','USA','eBay fixture',3],['old-deleted','UK','Orphan fixture',55],
+          ['pk-live','Pakistan','Pakistan fixture',6],['main','USA','eBay fixture',3],['old-deleted','UK','Orphan fixture',55],
         ] as const)for(let index=1;index<=total;index++){
           const verified=index===1&&id==='pk-live';
           tx.objectStore('entries').add({id:crypto.randomUUID(),collection:'products',created:now,updated:now,
@@ -109,11 +109,19 @@ test('review and remove orphan records while preserving the 23 live products, ac
     await page.reload();
     const dashboard=await profile.newPage();
     await dashboard.goto('/dashboard');
-    await expect(count(dashboard)).toHaveText('23');
+    await expect(count(dashboard)).toHaveText('9');
     await expect(dashboard.locator('.kpi-card').filter({hasText:'Approved Products'}).locator('strong')).toHaveText('1');
-    await expect(dashboard.locator('canvas[aria-label*="Pakistan 20"]')).toHaveAttribute('aria-label',/USA 3/);
+    await expect(dashboard.locator('canvas[aria-label*="Pakistan 6"]')).toHaveAttribute('aria-label',/USA 3/);
     await expect(dashboard.getByLabel('Filter by market').getByRole('option',{name:'UK',exact:true})).toHaveCount(0);
-    expect(await storedRecordCount(page)).toBe(78);
+    expect(await storedRecordCount(page)).toBe(64);
+
+    await page.goto('/products');
+    await expect(page.getByText('9 results',{exact:true})).toBeVisible();
+    await page.getByRole('searchbox',{name:'Search records'}).fill('Orphan fixture');
+    await expect(page.getByText('0 results',{exact:true})).toBeVisible();
+    await page.reload();
+    await expect(page.getByText('9 results',{exact:true})).toBeVisible();
+    expect(await storedRecordCount(page)).toBe(64);
 
     await page.goto('/hunting-sheet');
     await page.getByText('Sheet tools',{exact:true}).click();
@@ -122,33 +130,35 @@ test('review and remove orphan records while preserving the 23 live products, ac
     await expect(page.getByText('Orphan fixture 55',{exact:false})).toBeVisible();
     page.once('dialog',dialog=>dialog.dismiss());
     await exact(page,'Permanently delete 55 records…').click();
-    expect(await storedRecordCount(page)).toBe(78);
+    expect(await storedRecordCount(page)).toBe(64);
     page.once('dialog',dialog=>dialog.accept());
     await exact(page,'Permanently delete 55 records…').click();
     await expect(page.getByText('55 orphaned records deleted.',{exact:true})).toBeVisible();
-    expect(await storedRecordCount(page)).toBe(23);
+    expect(await storedRecordCount(page)).toBe(9);
 
     await page.getByLabel('Current sheet').selectOption({label:'Remove this fixture'});
     await exact(page,'Add row').click();
     await page.getByLabel('Product name',{exact:true}).fill('Delete only this product');
     await exact(page,'Save changes').click();
-    await expect(count(dashboard)).toHaveText('24');
+    await expect(count(dashboard)).toHaveText('10');
     await dashboard.getByRole('combobox',{name:'Hunting sheet',exact:true}).selectOption({label:'Remove this fixture'});
     await expect(count(dashboard)).toHaveText('1');
     await page.getByText('Sheet tools',{exact:true}).click();
     await exact(page,'Delete sheet…').click();
     page.once('dialog',dialog=>dialog.accept());
     await exact(page,'Delete sheet and records…').click();
-    await expect(count(dashboard)).toHaveText('23');
+    await expect(count(dashboard)).toHaveText('9');
     await expect(dashboard.getByRole('link',{name:'Delete only this product',exact:true})).toHaveCount(0);
     await dashboard.reload();
-    await expect(count(dashboard)).toHaveText('23');
+    await expect(count(dashboard)).toHaveText('9');
     await profile.close();
     profile=await open();
     const reopened=profile.pages()[0];
     await reopened.goto('/dashboard');
-    await expect(count(reopened)).toHaveText('23');
-    expect(await storedRecordCount(reopened)).toBe(23);
+    await expect(count(reopened)).toHaveText('9');
+    await reopened.goto('/products');
+    await expect(reopened.getByText('9 results',{exact:true})).toBeVisible();
+    expect(await storedRecordCount(reopened)).toBe(9);
   } finally {
     await profile.close();
     await rm(folder,{recursive:true,force:true});
